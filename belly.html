@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: 'Segoe UI', sans-serif; color: #fff; }
+  body { background: radial-gradient(circle at 20% 0%, #3b2a8f, #150e38 75%); border: 2px solid #9b7bff; border-radius: 16px; display: flex; flex-direction: column; }
+  #bar { padding: 14px 18px 8px; -webkit-app-region: drag; display: flex; align-items: center; gap: 10px; }
+  #bar h1 { flex: 1; margin: 0; font-size: 18px; }
+  #bar button { -webkit-app-region: no-drag; border: 2px solid #9b7bff; background: transparent; color: #fff; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 14px; }
+  #bar button:hover { background: #5b3fd0; }
+  #note { padding: 0 18px 8px; font-size: 12px; opacity: .65; }
+  #list { flex: 1; overflow-y: auto; padding: 4px 14px 10px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 8px; background: rgba(255,255,255,.07); border: 1px solid rgba(155,123,255,.4); border-radius: 12px; }
+  .row .name { flex: 1; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row .date { font-size: 11px; opacity: .55; }
+  .row .dots { font-size: 11px; letter-spacing: 2px; opacity: .45; }
+  .row button { font: 13px 'Segoe UI'; border-radius: 12px; padding: 5px 12px; cursor: pointer; border: 1.5px solid #9b7bff; background: transparent; color: #fff; }
+  .row button.copy { background: #7a5cff; } .row button:hover { background: #5b3fd0; } .row button.sure { background: #c0392b; border-color: #ff8a7a; }
+  #empty { text-align: center; opacity: .7; padding: 60px 30px; line-height: 1.5; }
+  #status { min-height: 34px; padding: 8px 18px; font-size: 13px; color: #d6c8ff; border-top: 1px solid rgba(155,123,255,.3); }
+</style>
+</head>
+<body>
+<div id="bar"><h1>🐋 The Big Fish's belly</h1><button id="x" title="Close">✕</button></div>
+<div id="note"></div>
+<div id="list"></div>
+<div id="status">Click Copy to paste a secret. The clipboard clears itself after 20 seconds.</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  async function load() {
+    const { items, persistent } = await window.tank.bellyList();
+    $('note').textContent = persistent ? 'Locked with Windows encryption. Secrets are never shown on screen.' : 'Encryption is not available here, so secrets are kept only until you quit the app.';
+    const list = $('list');
+    list.innerHTML = '';
+    if (!items.length) { list.innerHTML = '<div id="empty">The belly is empty.<br>Press <b>Ctrl+Alt+B</b>, then copy something private, and the Big Fish will swallow it.</div>'; return; }
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const name = document.createElement('span'); name.className = 'name'; name.textContent = item.keyword;
+      const dots = document.createElement('span'); dots.className = 'dots'; dots.textContent = '••••••';
+      const date = document.createElement('span'); date.className = 'date'; date.textContent = item.date;
+      const copy = document.createElement('button'); copy.className = 'copy'; copy.textContent = 'Copy';
+      const forget = document.createElement('button'); forget.textContent = 'Forget';
+      copy.onclick = async () => { await window.tank.bellyCopy(item.id); $('status').textContent = `Copied "${item.keyword}". The clipboard clears in 20 seconds.`; };
+      let sure = false;
+      forget.onclick = async () => {
+        if (!sure) { sure = true; forget.textContent = 'Sure?'; forget.classList.add('sure'); setTimeout(() => { sure = false; forget.textContent = 'Forget'; forget.classList.remove('sure'); }, 2500); return; }
+        await window.tank.bellyForget(item.id); $('status').textContent = `Forgot "${item.keyword}".`; load();
+      };
+      row.append(name, dots, date, copy, forget);
+      list.appendChild(row);
+    }
+  }
+  $('x').onclick = () => window.tank.closeBelly();
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') window.tank.closeBelly(); });
+  load();
+</script>
+</body>
+</html>

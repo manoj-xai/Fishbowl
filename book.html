@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  :root { --ink: #1d3f7a; --paper: #f6f3ea; --hand: 'Ink Free', 'Segoe Script', 'Bradley Hand', 'Comic Sans MS', cursive; }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: var(--ink); font-family: Georgia, 'Times New Roman', serif;
+    background: radial-gradient(ellipse at 30% 20%, #3d5163, #1a2733 70%); }
+  #dragbar { position: fixed; top: 0; left: 0; right: 0; height: 34px; -webkit-app-region: drag; }
+  .round { -webkit-app-region: no-drag; position: fixed; top: 8px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #cfe3ff;
+    background: rgba(10, 30, 70, .8); color: #fff; font-size: 16px; cursor: pointer; z-index: 20; }
+  .round:hover { background: #1d3f7a; }
+  #close { right: 10px; } #sound { right: 52px; }
+  #desk { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 18px 48px 18px 18px; }
+  #desk { padding: 0 !important; }
+  #scaler { width: 1060px; height: 690px; flex: none; transform-origin: center center; margin-right: 44px; }
+  #notebook { position: relative; width: 1060px; height: 690px; transition: filter .3s; }
+  .shell { position: absolute; inset: 0; display: flex; padding: 16px; background: linear-gradient(135deg, #1b3a78, #12285a); border-radius: 16px;
+    box-shadow: 0 30px 70px rgba(0,0,0,.6); perspective: 2400px; clip-path: inset(-70px -70px -70px 0); }
+  /* turning pages: a leaf is fixed to the spine and swings over it */
+  .leaf { position: absolute; transform-style: preserve-3d; pointer-events: none; animation-duration: .85s; animation-timing-function: cubic-bezier(.45,.05,.3,1); animation-fill-mode: both; animation-delay: var(--d); }
+  .leaf.fwd { transform-origin: left center; animation-name: leafFwd; } .leaf.bwd { transform-origin: right center; animation-name: leafBwd; }
+  @keyframes leafFwd { 0% { transform: rotateY(0); z-index: var(--zs); } 49% { z-index: var(--zs); } 51% { z-index: var(--ze); } 100% { transform: rotateY(-180deg); z-index: var(--ze); } }
+  @keyframes leafBwd { 0% { transform: rotateY(0); z-index: var(--zs); } 49% { z-index: var(--zs); } 51% { z-index: var(--ze); } 100% { transform: rotateY(180deg); z-index: var(--ze); } }
+  .lf { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; overflow: hidden; }
+  .lf.back { transform: rotateY(180deg); }
+  .lf::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(10,20,50,.5), transparent 60%); opacity: 0; animation: shade .85s ease-in-out both; animation-delay: var(--d); }
+  .leaf.bwd .lf::after { background: linear-gradient(270deg, rgba(10,20,50,.5), transparent 60%); }
+  @keyframes shade { 0%, 100% { opacity: 0; } 50% { opacity: .9; } }
+  .hold { position: absolute; z-index: 50; pointer-events: none; }
+  .leafpage { position: absolute; inset: 0; background-color: var(--paper); box-shadow: inset 0 0 40px rgba(120,90,40,.12);
+    background-image: linear-gradient(rgba(60,100,170,.17) 1px, transparent 1px), linear-gradient(90deg, rgba(60,100,170,.17) 1px, transparent 1px); background-size: 22px 22px; }
+  .page { position: relative; flex: 1; overflow: hidden; padding: 20px 26px; background-color: var(--paper);
+    background-image: linear-gradient(rgba(60,100,170,.17) 1px, transparent 1px), linear-gradient(90deg, rgba(60,100,170,.17) 1px, transparent 1px);
+    background-size: 22px 22px; box-shadow: inset 0 0 40px rgba(120, 90, 40, .12); }
+  .page.left { border-radius: 8px 0 0 8px; transform-origin: right center; }
+  .page.right { border-radius: 0 8px 8px 0; transform-origin: left center; }
+  .page.left.turn { animation: turnL .55s ease-out; } .page.right.turn { animation: turnR .55s ease-out; }
+  @keyframes turnR_unused { from { transform: perspective(1500px) rotateY(-75deg); opacity: .15; } to { transform: perspective(1500px) rotateY(0); opacity: 1; } }
+  @keyframes turnL_unused { from { transform: perspective(1500px) rotateY(75deg); opacity: .15; } to { transform: perspective(1500px) rotateY(0); opacity: 1; } }
+  #spiral { width: 34px; margin: 0 -2px; position: relative; z-index: 3; display: flex; flex-direction: column; justify-content: space-around; align-items: center; }
+  #spiral i { width: 40px; height: 11px; border: 3px solid #b9c4d6; border-radius: 8px; background: #26416f; box-shadow: 0 2px 3px rgba(0,0,0,.5); }
+  #tabs { position: absolute; right: -40px; top: 26px; display: flex; flex-direction: column; gap: 3px; }
+  .tab { width: 40px; height: 36px; border-radius: 0 10px 10px 0; background: #2f5fbf; color: #fff; font: bold 12px Georgia; display: flex; align-items: center; padding-left: 9px;
+    cursor: pointer; box-shadow: 2px 2px 5px rgba(0,0,0,.4); transition: transform .15s, width .15s; }
+  .tab:hover { transform: translateX(5px); } .tab.on { width: 50px; transform: translateX(8px); }
+  .tab.zone { position: relative; height: 102px; padding: 8px 0 0 0; justify-content: center; align-items: flex-start; }
+  .tab.zone span { writing-mode: vertical-rl; font: bold 11px Georgia; letter-spacing: .14em; text-transform: uppercase; margin: 0 auto; }
+  .tab.zone em { position: absolute; bottom: 5px; left: 0; right: 0; text-align: center; font: 10px 'Courier New', monospace; font-style: normal; opacity: .85; }
+  .tab.z0 { background: #3aa6d8; } .tab.z1 { background: #2a7fb8; } .tab.z2 { background: #1a5a95; } .tab.z3 { background: #123d70; } .tab.z4 { background: #0b2650; }
+  .tab.rare { background: #1a8fc0; } .tab.legendary { background: #c79a00; } .tab.locked { background: #8c97ad; opacity: .75; } .tab.dive { background: #0b1d3d; }
+  h1 { margin: 2px 0 0; font-size: 36px; line-height: 1.05; text-decoration: underline wavy #7aa9e8; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+  h3 { margin: 12px 0 4px; font: 22px var(--hand); display: inline-block; background: linear-gradient(transparent 62%, rgba(120,190,255,.5) 62%); }
+  .no { font: 11px 'Courier New', monospace; letter-spacing: .15em; opacity: .7; }
+  .latin { font-style: italic; font-size: 14px; opacity: .75; margin: 6px 0 4px; }
+  .sealife { position: absolute; right: 26px; top: 18px; font: 28px var(--hand); transform: rotate(7deg); }
+  .hand { font-family: var(--hand); }
+  .polaroid { position: relative; width: 262px; margin: 14px auto 0; padding: 11px 11px 40px; background: #fff; transform: rotate(-3deg);
+    box-shadow: 0 8px 18px rgba(0,0,0,.35); transition: transform .25s; cursor: zoom-in; }
+  .polaroid:hover { transform: rotate(0deg) scale(1.04); }
+  .polaroid .tape { position: absolute; top: -14px; left: 86px; width: 92px; height: 26px; background: rgba(140, 190, 245, .6); transform: rotate(-4deg);
+    clip-path: polygon(0 0, 100% 0, 97% 25%, 100% 50%, 97% 75%, 100% 100%, 0 100%, 3% 75%, 0 50%, 3% 25%); }
+  .photo { width: 240px; height: 240px; background: #0b1d3d; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; -webkit-user-drag: none; }
+  .photo img.develop { animation: develop 2.4s ease-out .9s both; }
+  @keyframes develop { from { filter: grayscale(1) blur(14px) brightness(.45); } to { filter: none; } }
+  .photo.locked img { filter: grayscale(1) blur(16px) brightness(.55); }
+  .photo canvas { width: 100%; height: 100%; }
+  .photo .q { position: absolute; font: bold 90px var(--hand); color: rgba(255,255,255,.55); }
+  .cap { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font: 15px var(--hand); }
+  .cap a { color: var(--ink); }
+  .chips { position: absolute; left: 26px; bottom: 54px; display: flex; gap: 8px; }
+  .chip { width: 50px; height: 50px; border-radius: 50%; border: 2px dashed; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font: 10px 'Courier New', monospace; background: rgba(255,255,255,.85); transform: rotate(-6deg); }
+  .chip b { font-size: 17px; font-family: Georgia; } .chip.c { color: #1d3f7a; } .chip.r { color: #1a8fc0; } .chip.l { color: #b88a00; } .chip.zero { opacity: .3; }
+  .stamp { position: absolute; right: 22px; bottom: 14px; width: 128px; transform: rotate(-13deg); opacity: .88; mix-blend-mode: multiply; animation: stamp .6s ease-in both 1.1s; }
+  @keyframes stamp { from { transform: rotate(-13deg) scale(2.2); opacity: 0; } to { transform: rotate(-13deg) scale(1); opacity: .88; } }
+  .doodle { position: absolute; pointer-events: none; opacity: .85; }
+  p { margin: 0; font-size: 15px; line-height: 1.5; }
+  .marker { background: linear-gradient(transparent 52%, rgba(255, 224, 90, .6) 52%); box-decoration-break: clone; }
+  .bp { margin-top: 10px; border: 2px solid var(--ink); border-radius: 6px; background: #17357a; color: #dbe8ff; overflow: hidden; }
+  .bp .t { font: 10px 'Courier New', monospace; letter-spacing: .12em; padding: 5px 9px 0; }
+  .bp canvas { display: block; width: 100%; height: 150px; }
+  .bp .c { font: 15px var(--hand); padding: 0 10px 6px; }
+  .size { margin-top: 10px; } .sizeRow { display: flex; align-items: center; gap: 8px; font-size: 12px; height: 22px; } .sizeNote { font-size: 12px; opacity: .8; margin: 2px 0 0 94px; }
+  .sizeRow span { width: 86px; font: 15px var(--hand); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sizeRow i { height: 12px; border-radius: 6px; background: #8fb2e6; width: var(--w); animation: grow 1s ease-out both; }
+  .sizeRow i.an { background: #2f5fbf; } .sizeRow b { font-weight: normal; font-size: 12px; opacity: .9; width: 52px; flex: none; }
+  @keyframes grow { from { width: 0; } to { width: var(--w); } }
+  .flap { position: relative; margin-top: 12px; height: 74px; perspective: 700px; cursor: pointer; }
+  .flap .under { position: absolute; inset: 0; background: #fff; border: 2px solid var(--ink); border-radius: 6px; padding: 8px 12px; font-size: 14px; line-height: 1.35; display: flex; align-items: center; }
+  .flap .lid { position: absolute; inset: 0; background: #ffe58f; border-radius: 6px; padding: 8px 12px; transform-origin: top; transition: transform .55s; backface-visibility: hidden;
+    box-shadow: 0 4px 8px rgba(0,0,0,.3); display: flex; flex-direction: column; justify-content: center; }
+  .flap .lid span { font: 20px var(--hand); } .flap .lid small { font: 11px 'Courier New', monospace; opacity: .6; }
+  .flap.open .lid { transform: rotateX(172deg); }
+  .home { margin-top: 12px; font-size: 14px; }
+  .scratchbox { position: relative; margin-top: 8px; height: 92px; border: 2px dashed var(--ink); border-radius: 8px; overflow: hidden; background: #fff; }
+  .scratchbox .hint { padding: 10px 12px; font-size: 14px; line-height: 1.4; } .scratchbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  .cards { position: absolute; left: 24px; right: 24px; top: 112px; bottom: 46px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .tcard { position: relative; border-radius: 14px; padding: 7px 8px 6px; background: #fbf7ea; border: 4px solid var(--rc, #1d3f7a); cursor: pointer; display: flex; flex-direction: column;
+    box-shadow: 0 5px 12px rgba(0,0,0,.28); transition: transform .12s ease-out, box-shadow .2s; transform-style: preserve-3d; overflow: hidden; --mx: 50%; --my: 50%; }
+  .tcard:hover { box-shadow: 0 12px 24px rgba(0,0,0,.4); }
+  .tcard.rare { --rc: #1a8fc0; } .tcard.legendary { --rc: #d9a500; }
+  .tcard::after { content: ''; position: absolute; inset: 0; border-radius: 10px; pointer-events: none; opacity: 0; transition: opacity .2s; mix-blend-mode: soft-light;
+    background: radial-gradient(circle at var(--mx) var(--my), rgba(255,255,255,.9), transparent 50%), linear-gradient(115deg, rgba(255,0,150,.35), rgba(0,200,255,.4), rgba(255,230,0,.35)); }
+  .tcard.rare::after, .tcard.legendary::after { opacity: .55; } .tcard:hover::after { opacity: 1; }
+  .tcard.legendary { animation: shimmer 3.2s linear infinite; }
+  @keyframes shimmer { 0%, 100% { box-shadow: 0 5px 12px rgba(0,0,0,.28), 0 0 0 rgba(255,215,0,0); } 50% { box-shadow: 0 5px 12px rgba(0,0,0,.28), 0 0 18px rgba(255,215,0,.8); } }
+  .tc-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: bold; font-size: 15px; line-height: 1.1; } .tc-head span { font: 10px 'Courier New', monospace; opacity: .7; }
+  .tc-photo { flex: 1 1 0; min-height: 44px; margin: 5px 0; border: 2px solid var(--ink); border-radius: 4px; background: #0b1d3d; overflow: hidden; position: relative; }
+  .tc-photo img, .tc-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .tc-photo img { object-fit: cover; pointer-events: none; -webkit-user-drag: none; user-select: none; }
+  .tc-blurb { font: 12px/1.25 Georgia; flex: none; }
+  .tc-stats { display: flex; flex: none; margin-top: 5px; border: 1px solid rgba(29,63,122,.5); border-radius: 5px; } .tc-stats div { flex: 1; text-align: center; font-size: 11px; padding: 2px 1px; font-weight: bold; }
+  .tc-stats div + div { border-left: 1px solid rgba(29,63,122,.4); } .tc-stats small { display: block; font: 8px 'Courier New', monospace; opacity: .65; font-weight: normal; letter-spacing: .08em; }
+  .tc-foot { margin-top: auto; display: flex; justify-content: space-between; font: 10px 'Courier New', monospace; opacity: .8; padding-top: 3px; }
+  .tcard.back { background: linear-gradient(135deg, #17357a, #0b1d3d); border-color: #6f8fcf; align-items: center; justify-content: center; color: #dbe8ff; }
+  .tcard.back::before { content: ''; position: absolute; inset: 8px; border: 2px dashed rgba(219,232,255,.35); border-radius: 8px; }
+  .tcard.back b { font: bold 64px var(--hand); opacity: .8; } .tcard.back small { font: 11px 'Courier New', monospace; letter-spacing: .15em; opacity: .7; }
+  .tcard.empty::after, .tcard.back::after { display: none; }
+  .tcard.empty { background: transparent; border: 3px dashed rgba(29,63,122,.35); box-shadow: none; cursor: default; align-items: center; justify-content: center; color: rgba(29,63,122,.5); font: 18px var(--hand); text-align: center; }
+  .progress { height: 12px; border: 2px solid var(--ink); border-radius: 8px; margin: 4px 0 8px; overflow: hidden; background: #fff; } .progress i { display: block; height: 100%; background: #2f5fbf; }
+  .hint { font: 15px var(--hand); position: absolute; left: 26px; bottom: 14px; opacity: .75; }
+  .nav { position: absolute; left: 26px; right: 26px; bottom: 12px; display: flex; align-items: center; gap: 10px; font: 16px var(--hand); }
+  .nav button, .pager button { -webkit-app-region: no-drag; font: 16px var(--hand); color: var(--ink); background: #fff; border: 2px solid var(--ink); border-radius: 8px; padding: 2px 12px; cursor: pointer; }
+  .nav button:hover, .pager button:hover { background: #dbe8ff; } .nav button:disabled, .pager button:disabled { opacity: .3; cursor: default; } .nav .sp { flex: 1; text-align: center; opacity: .75; }
+  .pager { position: absolute; right: 26px; bottom: 12px; display: flex; align-items: center; gap: 8px; font: 16px var(--hand); }
+  #lightbox { position: fixed; inset: 0; z-index: 30; background: rgba(5, 12, 25, .88); display: none; align-items: center; justify-content: center; flex-direction: column; cursor: zoom-out; color: #fff; }
+  #lightbox.on { display: flex; } #lightbox img { max-width: 88vw; max-height: 82vh; border: 10px solid #fff; box-shadow: 0 10px 40px #000; }
+  #lightbox div { margin-top: 10px; font: 18px var(--hand); }
+  .gauge { position: absolute; left: 40px; top: 126px; width: 120px; bottom: 26px; border-radius: 14px; border: 3px solid var(--ink); cursor: ns-resize; touch-action: none;
+    background: linear-gradient(#8fd3f5, #2f9fc8 4%, #1b6f9c 20%, #0d3f66 40%, #07233f 60%, #03121f 80%, #010609); overflow: hidden; }
+  .gauge .zone { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,.4); color: #fff; font: 11px 'Courier New', monospace; padding: 3px 0 0 6px; }
+  .gauge .diver { position: absolute; left: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%; background: #ffe58f; border: 3px solid #1d3f7a;
+    display: flex; align-items: center; justify-content: center; font-size: 22px; box-shadow: 0 0 20px rgba(255, 230, 140, .8); pointer-events: none; }
+  .gaugeLabels { position: absolute; left: 176px; top: 126px; bottom: 26px; width: 200px; }
+  .gaugeLabels div { position: absolute; font: 14px var(--hand); line-height: 1.1; } .gaugeLabels small { font: 10px 'Courier New', monospace; display: block; opacity: .75; }
+  .read { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px dashed rgba(29,63,122,.5); padding: 5px 0; }
+  .read span { font: 18px var(--hand); } .read b { font-size: 20px; }
+  .found { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .found .dot { width: 64px; height: 64px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 3px 8px rgba(0,0,0,.4); background: #5d7a8f center/cover; }
+</style>
+</head>
+<body>
+<div id="dragbar"></div>
+<button class="round" id="sound" title="Sound">♪</button>
+<button class="round" id="close" title="Close">✕</button>
+<div id="desk"><div id="scaler"><div id="notebook">
+  <div class="shell"><div class="page left" id="left"></div><div id="spiral"></div><div class="page right" id="right"></div></div>
+  <div id="tabs"></div>
+</div></div></div>
+<div id="lightbox"></div>
+<script src="rules.js"></script>
+<script src="fish.js"></script>
+<script src="info.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const RARITY_INK = { common: '#1d3f7a', rare: '#1a8fc0', legendary: '#b88a00' };
+  const ZONES = [
+    { name: 'Epipelagic', from: 0, to: 400, light: 'sunlit', text: 'The sunlit zone. Plants and most ocean life live here.' },
+    { name: 'Mesopelagic', from: 400, to: 1000, light: 'twilight', text: 'The twilight zone. The light is dim and blue, and many animals make their own glow.' },
+    { name: 'Bathypelagic', from: 1000, to: 4000, light: 'midnight', text: 'The midnight zone. No sunlight reaches here, so animals make their own light.' },
+    { name: 'Abyssopelagic', from: 4000, to: 6000, light: 'abyss', text: 'The abyss. Water is near freezing and the pressure is crushing.' },
+    { name: 'Hadalpelagic', from: 6000, to: 10920, light: 'trenches', text: 'The deepest trenches. Few humans have ever been here.' }
+  ];
+  let data = [];                      // what you collected: species, rarity, length, date (never the copied text)
+  let selected = 'tropical';
+  let view = 'cards';                 // 'cards' (the binder), 'page' (one animal) or 'dive'
+  let chapter = 0;                    // which ocean zone the binder shows
+  let cardPage = 0;
+  let depth = 0;
+  const photos = new Map();           // species -> { url, title, page } or null when it could not be loaded
+  const FLAT = [...SPECIES_ORDER].sort((a, b) => SPECIES_INFO[a].zone - SPECIES_INFO[b].zone || SPECIES_ORDER.indexOf(a) - SPECIES_ORDER.indexOf(b));
+  const inChapter = (z) => FLAT.filter((sp) => SPECIES_INFO[sp].zone === z);
+
+  // ---------- what you have ----------
+  function statsOf(sp) {
+    const items = data.filter((d) => d.species === sp);
+    const by = { common: 0, rare: 0, legendary: 0 };
+    items.forEach((d) => by[d.rarity]++);
+    return { count: items.length, by, best: by.legendary ? 'legendary' : by.rare ? 'rare' : 'common', first: items.length ? items.map((d) => d.date).sort()[0] : null };
+  }
+  function zonesOf(sp) {              // the rarer an animal, the deeper it lives
+    const z = [];
+    POOLS.forEach((pool, i) => { if (pool.includes(sp)) z.push(i === 2 ? 1 : 0); });
+    if (RARE_POOL.includes(sp)) z.push(2, 3);
+    if (LEGENDARY_POOL.includes(sp)) z.push(4);
+    return [...new Set(z)];
+  }
+  const range = (i) => {
+    const low = i === 0 ? 1 : SLOTS[i - 1].max + 1, high = SLOTS[i].max;
+    return high === Infinity ? `${low} characters or more` : `${low} to ${high} characters`;
+  };
+  function howToGet(sp) {
+    const lines = [];
+    POOLS.forEach((pool, i) => { if (pool.includes(sp)) lines.push(`Common: copy ${range(i)}.`); });
+    if (RARE_POOL.includes(sp)) lines.push(`Rare: copy ${RARE_WINDOWS.map(([a, b]) => `${a} to ${b}`).join(' or ')} characters.`);
+    if (LEGENDARY_POOL.includes(sp)) lines.push(`Legendary: copy exactly ${LEGENDARY_EXACT.join(' or ')} characters.`);
+    return lines.join('<br>');
+  }
+
+  // ---------- sound: ocean hum, page swish, stamp thump, bubble pop ----------
+  const audio = { ctx: null, on: true, gain: null };
+  function startSound() {
+    if (audio.ctx || !audio.on) return;
+    const ctx = audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), d = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }   // brown noise
+    const src = ctx.createBufferSource(), low = ctx.createBiquadFilter(), g = ctx.createGain(), lfo = ctx.createOscillator(), lfoGain = ctx.createGain();
+    src.buffer = buffer; src.loop = true; low.type = 'lowpass'; low.frequency.value = 420; g.gain.value = 0.16;
+    lfo.frequency.value = 0.1; lfoGain.gain.value = 0.09;                                   // the slow rise and fall of waves
+    lfo.connect(lfoGain).connect(g.gain);
+    src.connect(low).connect(g).connect(ctx.destination);
+    src.start(); lfo.start(); audio.gain = g;
+  }
+  function blip(kind) {
+    if (!audio.ctx || !audio.on) return;
+    try {                                   // a sound problem must never stop a click from working
+      const ctx = audio.ctx, t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      if (kind === 'pop') { o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(180, t + 0.12); g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14); o.stop(t + 0.15); }
+      else if (kind === 'stamp') { o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.18); g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2); o.stop(t + 0.22); }
+      else { o.type = 'triangle'; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.3); g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.32); o.stop(t + 0.34); }   // page swish
+    } catch { /* ignore */ }
+  }
+  $('sound').onclick = () => {
+    audio.on = !audio.on;
+    if (audio.on) { startSound(); if (audio.ctx) audio.ctx.resume(); } else if (audio.ctx) audio.ctx.suspend();
+    $('sound').style.opacity = audio.on ? 1 : 0.45;
+  };
+  addEventListener('pointerdown', () => { startSound(); if (audio.ctx && audio.on) audio.ctx.resume(); }, { once: true });
+
+  // ---------- decorations ----------
+  const spiralRings = () => { $('spiral').innerHTML = '<i></i>'.repeat(17); };
+  const wave = '<svg class="doodle" style="left:20px;bottom:2px" width="230" height="40" viewBox="0 0 230 40"><path d="M2 22 q14 -18 28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0" fill="none" stroke="#5f93df" stroke-width="3" stroke-linecap="round"/><path d="M12 32 q14 -14 28 0 t28 0 t28 0 t28 0 t28 0" fill="none" stroke="#9cc0f0" stroke-width="2" stroke-linecap="round"/></svg>';
+  const star = (x, y, s, rot) => `<svg class="doodle" style="left:${x}px;top:${y}px;transform:rotate(${rot}deg)" width="${s}" height="${s}" viewBox="-30 -30 60 60"><polygon points="0,-28 8,-9 28,-8 12,5 18,25 0,13 -18,25 -12,5 -28,-8 -8,-9" fill="#bcd5f5" stroke="#1d3f7a" stroke-width="2" stroke-linejoin="round"/><circle r="4" fill="#fff"/></svg>`;
+  const shell = (x, y, s) => `<svg class="doodle" style="left:${x}px;top:${y}px" width="${s}" height="${s}" viewBox="0 0 60 60"><path d="M30 6 C10 10 4 34 12 50 L48 50 C56 34 50 10 30 6Z" fill="#d6e6fb" stroke="#1d3f7a" stroke-width="2"/><path d="M30 8 L30 50 M30 50 L16 20 M30 50 L44 20 M30 50 L8 36 M30 50 L52 36" stroke="#1d3f7a" stroke-width="1.5" fill="none"/></svg>`;
+  function stampSvg(date, color) {
+    const ring = ('FISHBOWL FIELD JOURNAL · ').repeat(2);
+    return `<svg class="stamp" viewBox="0 0 140 140" style="color:${color}"><circle cx="70" cy="70" r="65" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="70" cy="70" r="40" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path id="ring" d="M70,70 m-52,0 a52,52 0 1,1 104,0 a52,52 0 1,1 -104,0" fill="none"/><text font-size="10.5" letter-spacing="1.4" fill="currentColor" font-family="Courier New"><textPath href="#ring">${ring}</textPath></text>
+      <text x="70" y="68" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor" font-family="Georgia">FOUND</text><text x="70" y="86" text-anchor="middle" font-size="10" fill="currentColor" font-family="Courier New">${date}</text></svg>`;
+  }
+
+  // ---------- the swim diagram: the animal drawn like a blueprint, moving the way it really swims ----------
+  const BP_SCALE = { angelfish: 1.0, whale: 1.5, ray: 1.0, squid: 1.7, jellyfish: 1.4, shark: 1.5, octopus: 0.88, seahorse: 1.4, turtle: 1.3, puffer: 1.3 };
+  const BP_GAP = { turtle: 320, whale: 320, jellyfish: 220, octopus: 260, squid: 200, starfish: 400 };
+  const scratch = document.createElement('canvas');
+  function drawBlueprint(canvas, sp, time) {
+    const w = canvas.width, h = canvas.height, c = canvas.getContext('2d');
+    c.fillStyle = '#17357a'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 1;
+    for (let x = 0; x < w; x += 20) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+    for (let y = 0; y < h; y += 20) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+    scratch.width = w; scratch.height = h;
+    const t = scratch.getContext('2d');
+    const f = Object.assign(makeFish(7, 100), { sp, x: w / 2, y: h / 2 + 4, dir: 1, scale: (BP_SCALE[sp] || 1.35) * (h / 150) });
+    const gap = BP_GAP[sp] || 150;
+    for (let k = 3; k >= 0; k--) {                    // the last few moments are drawn faintly: the stroke of the swim
+      t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, w, h);
+      drawRig(t, f, time - k * gap);
+      t.globalCompositeOperation = 'source-in'; t.fillStyle = '#ffffff'; t.fillRect(0, 0, w, h);
+      c.globalAlpha = k === 0 ? 0.95 : 0.12 + 0.1 * (3 - k);
+      c.drawImage(scratch, 0, 0);
+    }
+    c.globalAlpha = 1;
+    c.strokeStyle = 'rgba(255,255,255,.55)'; c.fillStyle = 'rgba(255,255,255,.8)'; c.font = '12px Segoe Script, cursive';
+    c.beginPath(); c.moveTo(14, h - 14); c.lineTo(w - 14, h - 14); for (let x = 14; x <= w - 14; x += 22) { c.moveTo(x, h - 14); c.lineTo(x, h - 19); } c.stroke();
+    c.fillText('swims this way →', w - 132, 18);
+  }
+
+  // ---------- pages ----------
+  function photoHtml(sp, found) { return `<div class="photo${found ? '' : ' locked'}" id="photo"></div><div class="cap" id="cap"></div>`; }
+  function fillPhoto() {
+    const sp = selected;
+    if (sp === 'dive' || !$('photo')) return;
+    const st = statsOf(sp), found = st.count > 0, box = $('photo'), cap = $('cap'), p = photos.get(sp);
+    box.innerHTML = '';
+    if (p) {
+      const img = document.createElement('img');
+      img.src = p.url; img.alt = SPECIES_INFO[sp].name;
+      if (found) img.classList.add('develop');
+      box.appendChild(img);
+      cap.textContent = found ? `${SPECIES_INFO[sp].name} · Wikipedia photo` : 'not developed yet';
+      if (found) $('polaroid').onclick = () => openLightbox(p, sp);
+    } else {
+      const cv = document.createElement('canvas'); cv.width = 240; cv.height = 240; box.appendChild(cv);
+      drawBlueprint(cv, sp, 1000);
+      cap.textContent = photos.has(sp) ? 'photo unavailable (no internet?)' : 'loading photo…';
+    }
+    if (!found) { const q = document.createElement('div'); q.className = 'q'; q.textContent = '?'; box.appendChild(q); }
+  }
+  function openLightbox(p, sp) {
+    $('lightbox').innerHTML = `<img src="${p.url}"><div>${SPECIES_INFO[sp].name} — photo from Wikipedia: ${p.title}</div>`;
+    $('lightbox').classList.add('on'); blip('pop');
+  }
+  $('lightbox').onclick = () => $('lightbox').classList.remove('on');
+
+  function renderSpecies(sp) {
+    const st = statsOf(sp), info = SPECIES_INFO[sp], found = st.count > 0, n = String(SPECIES_ORDER.indexOf(sp) + 1).padStart(2, '0');
+    ensurePhoto(sp);
+    const chip = (r, cls) => `<div class="chip ${cls}${st.by[r] ? '' : ' zero'}"><b>${st.by[r]}</b>${r}</div>`;
+    $('left').innerHTML = `<div class="sealife">Sea Life</div><div class="no">FIELD NOTE No. ${n}</div>
+      <h1>${found ? info.name : '???'}</h1><div class="latin">${found ? info.latin : 'a mystery animal'}</div>
+      <div class="polaroid" id="polaroid"><div class="tape"></div>${photoHtml(sp, found)}</div>
+      <div class="chips">${chip('common', 'c')}${chip('rare', 'r')}${chip('legendary', 'l')}</div>
+      ${found ? stampSvg(st.first, RARITY_INK[st.best]) : ''}${star(214, 392, 46, 14)}${shell(330, 372, 42)}${wave}`;
+    fillPhoto();
+    if (found) {
+      $('right').innerHTML = `<h3>Did you know?</h3><p><span class="marker">${info.fact}</span></p>
+        <div class="bp"><div class="t">FIG. ${n} · HOW IT SWIMS</div><canvas id="bp" width="440" height="150"></canvas><div class="c">${info.swim}</div></div>
+        <div class="size"><div class="sizeRow"><span>You</span><i style="--w:${w(1.7, info)}%"></i><b>1.7 m</b></div>
+        <div class="sizeRow"><span>${info.name}</span><i class="an" style="--w:${w(info.len.top, info)}%"></i><b>${metres(info.len.top)}</b></div><div class="sizeNote">${info.len.text}</div></div>
+        <div class="flap" id="flap"><div class="under"><div><b class="hand">${info.a}</b></div></div><div class="lid"><span>${info.q}</span><small>tap to lift the flap</small></div></div>
+        <div class="home"><b class="hand">Lives in:</b> ${info.home}. In this game: ${zonesOf(sp).map((z) => ZONES[z].name).join(', ')}.</div>`;
+      $('flap').onclick = () => { $('flap').classList.toggle('open'); blip('pop'); };
+      drawBlueprint($('bp'), sp, 1000);
+    } else {
+      $('right').innerHTML = `<h3>Not found yet</h3><p>A mystery animal is hiding in the ocean. <span class="marker">Copy some text to find it.</span></p>
+        <p class="home"><b class="hand">Lives in:</b> ${zonesOf(sp).map((z) => ZONES[z].name).join(', ')}</p>
+        <h3>How to catch it</h3><div class="scratchbox" id="scratch"><div class="hint">${howToGet(sp)}</div><canvas></canvas></div>
+        <p style="margin-top:8px;font:15px var(--hand)">↑ scratch the silver with your mouse</p>${shell(400, 470, 70)}${star(330, 490, 54, 12)}`;
+      makeScratch($('scratch'));
+    }
+    const i = FLAT.indexOf(sp);
+    $('right').insertAdjacentHTML('beforeend', `<div class="nav"><button id="toCards">▦ Cards</button><button id="prev" ${i ? '' : 'disabled'}>◀</button>
+      <span class="sp">${i + 1} of ${FLAT.length}</span><button id="next" ${i < FLAT.length - 1 ? '' : 'disabled'}>▶</button></div>`);
+    $('toCards').onclick = () => openChapter(SPECIES_INFO[sp].zone);
+    $('prev').onclick = () => i && openPage(FLAT[i - 1]);
+    $('next').onclick = () => i < FLAT.length - 1 && openPage(FLAT[i + 1]);
+  }
+  const metres = (m) => (m < 1 ? Math.round(m * 100) + ' cm' : m + ' m');
+  const w = (v, info) => Math.max(3, v / Math.max(1.7, info.len.top) * 100);
+
+  function makeScratch(box) {
+    const cv = box.querySelector('canvas'), c = cv.getContext('2d');
+    cv.width = box.clientWidth; cv.height = box.clientHeight;
+    const g = c.createLinearGradient(0, 0, cv.width, cv.height);
+    g.addColorStop(0, '#c9d1dc'); g.addColorStop(0.5, '#eef1f5'); g.addColorStop(1, '#aab4c3');
+    c.fillStyle = g; c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = '#6d7b8f'; c.font = '20px Segoe Script, cursive'; c.textAlign = 'center'; c.fillText('scratch me', cv.width / 2, cv.height / 2 + 7);
+    let down = false;
+    const rub = (e) => {
+      if (!down) return;
+      const r = cv.getBoundingClientRect();
+      c.globalCompositeOperation = 'destination-out';
+      c.beginPath(); c.arc((e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, 16, 0, Math.PI * 2); c.fill();
+      if (Math.random() < 0.12) blip('swish');
+    };
+    cv.onpointerdown = (e) => { down = true; cv.setPointerCapture(e.pointerId); rub(e); };
+    cv.onpointermove = rub; cv.onpointerup = () => { down = false; };
+  }
+
+  // ---------- the dive meter: feel how deep the ocean goes ----------
+  const temperature = (d) => {
+    const t = [[0, 20], [200, 16], [1000, 5], [4000, 2], [6000, 1.5], [10920, 2]];
+    for (let i = 1; i < t.length; i++) if (d <= t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (d - t[i - 1][0]) / (t[i][0] - t[i - 1][0]);
+    return 2;
+  };
+  function depthAt(frac) {
+    const z = Math.min(4, Math.floor(frac * 5)), within = frac * 5 - z;
+    return ZONES[z].from + (ZONES[z].to - ZONES[z].from) * within;
+  }
+  function renderDive() {
+    $('left').innerHTML = `<div class="sealife">Go down</div><div class="no">DIVE METER</div><h1>How deep?</h1>
+      <div class="gauge" id="gauge">${ZONES.map((z, i) => `<div class="zone" style="top:${i * 20}%">${z.name.slice(0, 5).toUpperCase()}</div>`).join('')}<div class="diver" id="diver">🤿</div></div>
+      <div class="gaugeLabels">${ZONES.map((z, i) => `<div style="top:calc(${i * 20}% + 4px)">${z.name}<small>${z.from.toLocaleString()} – ${z.to.toLocaleString()} m</small></div>`).join('')}</div>
+      <div class="chips" style="left:auto;right:24px;bottom:14px;flex-direction:column;align-items:flex-end;font:15px var(--hand);">drag the diver ↕</div>`;
+    $('right').innerHTML = `<h3>What it feels like</h3><div id="reads"></div><p id="zonetext" style="margin-top:12px"></p>
+      <h3>You found here</h3><div class="found" id="found"></div>`;
+    const gauge = $('gauge');
+    let drag = false;
+    const move = (e) => {
+      const r = gauge.getBoundingClientRect();
+      const frac = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+      depth = depthAt(frac);
+      $('diver').style.top = frac * 100 + '%';
+      updateDive();
+    };
+    gauge.onpointerdown = (e) => { drag = true; gauge.setPointerCapture(e.pointerId); move(e); blip('pop'); };
+    gauge.onpointermove = (e) => { if (drag) move(e); };
+    gauge.onpointerup = () => { drag = false; };
+    const frac = ZONES.findIndex((z) => depth <= z.to);
+    $('diver').style.top = ((frac + (depth - ZONES[frac].from) / (ZONES[frac].to - ZONES[frac].from)) / 5 * 100) + '%';
+    updateDive();
+  }
+  function updateDive() {
+    const d = depth, z = Math.max(0, ZONES.findIndex((q) => d <= q.to));
+    const light = 100 * Math.exp(-d / 43.4);
+    const lightText = d > 1000 ? 'none: pitch dark' : light >= 1 ? light.toFixed(0) + '% of surface light' : light.toFixed(light >= 0.1 ? 1 : 3) + '% of surface light';
+    const atm = 1 + d / 10;
+    $('reads').innerHTML = `
+      <div class="read"><span>Depth</span><b>${Math.round(d).toLocaleString()} m</b></div>
+      <div class="read"><span>Pressure</span><b>${atm < 10 ? atm.toFixed(1) : Math.round(atm).toLocaleString()} × air</b></div>
+      <div class="read"><span>On each square centimetre</span><b>about ${Math.round(atm).toLocaleString()} kg</b></div>
+      <div class="read"><span>Sunlight (roughly)</span><b>${lightText}</b></div>
+      <div class="read"><span>Water temperature</span><b>about ${temperature(d).toFixed(0)} °C</b></div>
+      <div class="read"><span>Zone</span><b>${ZONES[z].name}</b></div>`;
+    $('zonetext').textContent = ZONES[z].text;
+    const here = SPECIES_ORDER.filter((sp) => statsOf(sp).count && zonesOf(sp).includes(z));
+    $('found').innerHTML = here.length ? '' : '<p class="hand" style="font-size:17px">Nothing collected here yet. Keep copying!</p>';
+    here.forEach((sp) => {
+      ensurePhoto(sp);
+      const dot = document.createElement('div'); dot.className = 'dot'; dot.title = SPECIES_INFO[sp].name;
+      const p = photos.get(sp); if (p) dot.style.backgroundImage = `url("${p.url}")`;
+      dot.onclick = () => openPage(sp);
+      $('found').appendChild(dot);
+    });
+    $('notebook').style.filter = `brightness(${1 - 0.55 * Math.min(1, d / 800)})`;
+  }
+
+  // ---------- the card binder: a trading card for every animal in this chapter ----------
+  const depthText = (z) => {
+    const { from, to } = ZONES[z], km = (m) => +(m / 1000).toFixed(1);
+    return to <= 1000 ? `${from}–${to} m` : `${km(from)}–${km(to)} km`;
+  };
+  function cardHtml(sp) {
+    const st = statsOf(sp), info = SPECIES_INFO[sp], n = String(SPECIES_ORDER.indexOf(sp) + 1).padStart(2, '0');
+    if (!st.count) return `<div class="tcard back" data-sp="${sp}"><b>?</b><small>No. ${n}</small></div>`;
+    return `<div class="tcard ${st.best}" data-sp="${sp}">
+      <div class="tc-head"><b>${info.name}</b><span>No. ${n}</span></div>
+      <div class="tc-photo"></div><div class="tc-blurb">${info.blurb}</div>
+      <div class="tc-stats"><div><small>SIZE</small>${metres(info.len.top)}</div><div><small>DEPTH</small>${depthText(info.zone)}</div><div><small>MOVE</small>${info.move}</div></div>
+      <div class="tc-foot"><span>${n}/${String(SPECIES_ORDER.length).padStart(2, '0')}</span><span>${st.best} ×${st.count}</span></div></div>`;
+  }
+  const emptyCard = () => '<div class="tcard empty">more animals<br>coming soon</div>';
+  function paintCardPhoto(sp) {
+    const box = document.querySelector(`.tcard[data-sp="${sp}"] .tc-photo`);
+    if (!box) return;
+    const p = photos.get(sp);
+    box.innerHTML = '';
+    if (p) { const img = document.createElement('img'); img.src = p.url; img.alt = SPECIES_INFO[sp].name; box.appendChild(img); }
+    else { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 108; box.appendChild(cv); drawBlueprint(cv, sp, 1000); }
+  }
+  function tilt(card) {              // the card leans toward your mouse and catches the light
+    card.onpointermove = (e) => {
+      const r = card.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      card.style.setProperty('--mx', x * 100 + '%'); card.style.setProperty('--my', y * 100 + '%');
+      card.style.transform = `perspective(700px) rotateY(${(x - 0.5) * 16}deg) rotateX(${(0.5 - y) * 16}deg) scale(1.04)`;
+    };
+    card.addEventListener('pointerleave', () => { card.style.transform = ''; });
+  }
+  function renderCards() {
+    const list = inChapter(chapter), perSpread = 8, pages = Math.max(1, Math.ceil(list.length / perSpread));
+    cardPage = Math.min(cardPage, pages - 1);
+    const slice = list.slice(cardPage * perSpread, (cardPage + 1) * perSpread);
+    const found = list.filter((sp) => statsOf(sp).count).length, z = ZONES[chapter];
+    const slot = (i) => (slice[i] ? cardHtml(slice[i]) : emptyCard());
+    $('left').innerHTML = `<div class="sealife">Card binder</div><div class="no">CHAPTER ${chapter + 1} OF 5</div><h1>${z.name}</h1>
+      <div class="latin">${z.from.toLocaleString()} – ${z.to.toLocaleString()} m · ${z.light}</div>
+      <div class="cards">${[0, 1, 2, 3].map(slot).join('')}</div><div class="hint">move your mouse over a card · click to open its page</div>`;
+    $('right').innerHTML = `<h3>Found ${found} of ${list.length}</h3><div class="progress"><i style="width:${list.length ? found / list.length * 100 : 0}%"></i></div>
+      <p style="font-size:13px;line-height:1.35">${z.text}</p>
+      <div class="cards">${[4, 5, 6, 7].map(slot).join('')}</div>
+      ${pages > 1 ? `<div class="pager"><button id="pp" ${cardPage ? '' : 'disabled'}>◀</button><span>${cardPage + 1} / ${pages}</span><button id="pn" ${cardPage < pages - 1 ? '' : 'disabled'}>▶</button></div>` : ''}`;
+    if (pages > 1) { $('pp').onclick = () => cardPage && (cardPage--, turnPage()); $('pn').onclick = () => cardPage < pages - 1 && (cardPage++, turnPage()); }
+    document.querySelectorAll('.tcard[data-sp]').forEach((card) => {
+      const sp = card.dataset.sp;
+      let down = false;                                 // pointerup, not click, so a tiny mouse move never cancels it
+      card.onpointerdown = () => { down = true; };
+      card.onpointerup = () => { if (down) { down = false; openPage(sp); blip('pop'); } };
+      card.ondragstart = (e) => e.preventDefault();
+      tilt(card);
+      if (!card.classList.contains('back')) { ensurePhoto(sp); paintCardPhoto(sp); }
+    });
+  }
+
+  // ---------- tabs and turning pages ----------
+  function openChapter(z, page = 0) { view = 'cards'; chapter = z; cardPage = page; turnPage(); }
+  function openPage(sp) { view = 'page'; selected = sp; chapter = SPECIES_INFO[sp].zone; turnPage(); }
+  function openDive() { view = 'dive'; turnPage(); }
+  function renderTabs() {
+    $('tabs').innerHTML = '';
+    ZONES.forEach((z, i) => {
+      const list = inChapter(i), found = list.filter((sp) => statsOf(sp).count).length, t = document.createElement('div');
+      t.className = `tab zone z${i}${view !== 'dive' && chapter === i ? ' on' : ''}`;
+      t.innerHTML = `<span>${z.light}</span><em>${found}/${list.length}</em>`;
+      t.title = `${z.name}: ${found} of ${list.length} found`;
+      t.onclick = () => openChapter(i);
+      $('tabs').appendChild(t);
+    });
+    const d = document.createElement('div');
+    d.className = `tab dive${view === 'dive' ? ' on' : ''}`; d.textContent = '↓'; d.title = 'Dive meter'; d.onclick = openDive;
+    $('tabs').appendChild(d);
+  }
+  // A page turn: the page you are leaving is copied onto a leaf. The new pages are put underneath, and the
+  // leaf swings over the spine. Going forward the right page flips to the left; going back the left page flips right.
+  let lastKey = null, turning = null;
+  const keyOf = () => (view === 'dive' ? 5 : chapter) * 1000 + (view === 'cards' ? cardPage : view === 'page' ? 500 + FLAT.indexOf(selected) : 900);
+  function snapshot(page, still) {
+    const clone = page.cloneNode(true);
+    clone.removeAttribute('id'); clone.classList.remove('turn');
+    clone.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    const from = page.querySelectorAll('canvas'), to = clone.querySelectorAll('canvas');
+    from.forEach((c, i) => { to[i].width = c.width; to[i].height = c.height; to[i].getContext('2d').drawImage(c, 0, 0); });
+    if (still) clone.querySelectorAll('.develop, .stamp, .sizeRow i').forEach((e) => { e.classList.remove('develop'); e.style.animation = 'none'; });
+    clone.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;flex:none;margin:0;animation:none;transform:none';
+    return clone;
+  }
+  function endTurn() {
+    if (!turning) return;
+    clearTimeout(turning.timer);
+    turning.els.forEach((el) => el.remove());
+    turning = null;
+  }
+  function turnPage() {
+    const newKey = keyOf();
+    endTurn();
+    if (lastKey === null || newKey === lastKey || !$('left').firstChild) { lastKey = newKey; render(false); return; }
+    const dir = newKey > lastKey ? 1 : -1;
+    const n = Math.min(3, Math.max(1, Math.abs(Math.floor(newKey / 1000) - Math.floor(lastKey / 1000))));
+    lastKey = newKey;
+    const oldL = snapshot($('left'), true), oldR = snapshot($('right'), true);
+    render(false);
+    const newL = snapshot($('left')), newR = snapshot($('right'));
+    const shell = document.querySelector('.shell'), els = [];
+    const place = (el, page) => Object.assign(el.style, { left: page.offsetLeft + 'px', top: page.offsetTop + 'px', width: page.offsetWidth + 'px', height: page.offsetHeight + 'px' });
+    const hold = document.createElement('div');                  // the old page that stays until the last leaf lands
+    hold.className = 'hold'; place(hold, dir > 0 ? $('left') : $('right')); hold.appendChild(dir > 0 ? oldL : oldR);
+    shell.appendChild(hold); els.push(hold);
+    for (let k = 0; k < n; k++) {
+      const leaf = document.createElement('div'), front = document.createElement('div'), back = document.createElement('div');
+      leaf.className = 'leaf ' + (dir > 0 ? 'fwd' : 'bwd');
+      leaf.style.cssText = `--d:${k * 0.14}s;--zs:${200 + n - k};--ze:${200 + k}`;
+      place(leaf, dir > 0 ? $('right') : $('left'));
+      front.className = 'lf front'; back.className = 'lf back';
+      const blank = () => { const b = document.createElement('div'); b.className = 'leafpage'; return b; };
+      front.appendChild(k === 0 ? (dir > 0 ? oldR : oldL) : blank());
+      back.appendChild(k === n - 1 ? (dir > 0 ? newL : newR) : blank());
+      leaf.append(front, back);
+      shell.appendChild(leaf); els.push(leaf);
+    }
+    blip('swish');
+    const total = (n - 1) * 140 + 850 + 30;
+    turning = { els, timer: setTimeout(() => {
+      endTurn(); blip('pop');
+      if (view === 'page' && statsOf(selected).count) setTimeout(() => blip('stamp'), 150);
+    }, total) };
+  }
+  function render(turn) {
+    const found = SPECIES_ORDER.filter((sp) => statsOf(sp).count).length;
+    if (view !== 'dive') $('notebook').style.filter = '';
+    renderTabs();
+    if (view === 'dive') renderDive(); else if (view === 'cards') renderCards(); else renderSpecies(selected);
+    document.title = `Field Journal · ${found}/${SPECIES_ORDER.length} animals`;
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if ($('lightbox').classList.contains('on')) $('lightbox').classList.remove('on'); else window.tank.closeBook(); return; }
+    const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!dir) return;
+    if (view === 'page') { const i = FLAT.indexOf(selected) + dir; if (FLAT[i]) openPage(FLAT[i]); }
+    else if (view === 'cards') {
+      const pages = Math.ceil(inChapter(chapter).length / 8);
+      if (cardPage + dir >= 0 && cardPage + dir < pages) { cardPage += dir; turnPage(); }
+      else if (chapter + dir >= 0 && chapter + dir < ZONES.length) openChapter(chapter + dir, 0);
+    }
+  });
+
+  // ---------- real photos, fetched only when a page or card needs them ----------
+  let queue = Promise.resolve();
+  const wanted = new Set();
+  function ensurePhoto(sp) {
+    if (photos.has(sp) || wanted.has(sp)) return;
+    wanted.add(sp);
+    queue = queue.then(async () => {
+      let result = null;
+      try { result = await window.tank.photo(sp); } catch { result = null; }
+      photos.set(sp, result);
+      if (view === 'page' && selected === sp) fillPhoto();
+      else if (view === 'cards') paintCardPhoto(sp);
+      else if (view === 'dive') updateDive();
+    });
+  }
+
+  // the swim diagram animates all the time
+  function loop(time) {
+    const cv = $('bp');
+    if (cv && view === 'page') drawBlueprint(cv, selected, time);
+    requestAnimationFrame(loop);
+  }
+
+  window.tank.onBook((list) => {
+    const first = data.length === 0;
+    data = list;
+    if (first) { const f = FLAT.find((sp) => statsOf(sp).count); if (f) { selected = f; chapter = SPECIES_INFO[f].zone; } }
+    render(false);
+  });
+  $('close').onclick = () => window.tank.closeBook();
+  function fit() {                                 // the whole book scales to fit the window, so nothing is ever cut off
+    const s = Math.min((innerWidth - 40) / 1110, (innerHeight - 40) / 700);
+    $('scaler').style.transform = `scale(${s})`;
+  }
+  addEventListener('resize', fit);
+  fit();
+  spiralRings();
+  render(false);
+  lastKey = keyOf();
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>

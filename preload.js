@@ -1,0 +1,33 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('tank', {
+  onCursor: (callback) => ipcRenderer.on('cursor', (event, point) => callback(point)),
+  onClip: (callback) => ipcRenderer.on('new-clip', (event, clip) => callback(clip)),
+  onGrab: (callback) => ipcRenderer.on('grab', () => callback()),
+  onFly: (callback) => ipcRenderer.on('fly', (event, job) => callback(job)),
+  onBook: (callback) => ipcRenderer.on('book-data', (event, list) => callback(list)),
+  secrets: () => ipcRenderer.invoke('secrets-keywords'),
+  onSecrets: (callback) => ipcRenderer.on('secrets', (event, list) => callback(list)),
+  onArm: (callback) => ipcRenderer.on('arm', (event, job) => callback(job)),
+  onSwallow: (callback) => ipcRenderer.on('swallow', (event, job) => callback(job)),
+  swallowDone: () => ipcRenderer.send('swallow-done'),
+  openBelly: () => ipcRenderer.send('open-belly'),
+  closeBelly: () => ipcRenderer.send('close-belly'),
+  bellyList: () => ipcRenderer.invoke('belly-list'),
+  bellyCopy: (id) => ipcRenderer.invoke('belly-copy', id),
+  bellyForget: (id) => ipcRenderer.invoke('belly-forget', id),
+  submitKeyword: (name) => ipcRenderer.send('keyword-submit', name),
+  photo: (species) => ipcRenderer.invoke('photo', species),
+  closeBook: () => ipcRenderer.send('close-book'),
+  onOcean: (callback) => ipcRenderer.on('ocean-data', (event, list) => callback(list)),
+  flyDone: (id) => ipcRenderer.send('fly-done', id),
+  flyIdle: () => ipcRenderer.send('fly-idle'),
+  getClip: (id) => ipcRenderer.invoke('get-clip', id),
+  copyClip: (id) => ipcRenderer.invoke('copy-clip', id),
+  setSolid: (solid) => ipcRenderer.send('set-solid', solid),
+  dragStart: () => ipcRenderer.send('drag-start'),
+  dragEnd: () => ipcRenderer.send('drag-end'),
+  openOcean: () => ipcRenderer.send('open-ocean'),
+  closeOcean: () => ipcRenderer.send('close-ocean'),
+  openBook: () => ipcRenderer.send('open-book')
+});

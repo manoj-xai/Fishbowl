@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #02111d; font-family: 'Segoe UI', sans-serif; color: #fff; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 46px; display: flex; align-items: center; gap: 8px;
+         padding: 0 12px 0 166px; box-sizing: border-box; -webkit-app-region: drag; }
+  #bar h1 { flex: 1; margin: 0; font-size: 15px; text-shadow: 0 1px 4px #000; }
+  #bar button { -webkit-app-region: no-drag; border: 1px solid rgba(255,255,255,.6); background: rgba(2,38,66,.75);
+                color: #fff; border-radius: 16px; padding: 6px 14px; font: inherit; cursor: pointer; }
+  #bar button:hover { background: rgba(2,38,66,1); border-color: #fff; }
+</style>
+</head>
+<body>
+<canvas id="deep"></canvas>
+<div id="bar">
+  <h1>Fishbowl Ocean</h1>
+  <button id="book">Collection book</button>
+  <button id="close">Close</button>
+</div>
+<script src="rules.js"></script>
+<script src="fish.js"></script>
+<script src="cloud.js"></script>
+<script>
+  const canvas = document.getElementById('deep');
+  const ctx = canvas.getContext('2d');
+  const STRIP = 150;
+  // the five ocean zones, from the surface down
+  const ZONES = [
+    { name: 'Epipelagic', range: '0 – 400 m', light: 'sunlight' },
+    { name: 'Mesopelagic', range: '400 – 1,000 m', light: 'twilight' },
+    { name: 'Bathypelagic', range: '1,000 – 4,000 m', light: 'midnight' },
+    { name: 'Abyssopelagic', range: '4,000 – 6,000 m', light: 'abyss' },
+    { name: 'Hadalpelagic', range: '6,000 – 10,920 m', light: 'trenches' }
+  ];
+  const fishes = new Map();
+  const snow = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random(), r: 0.6 + Math.random() * 1.6, v: 0.1 + Math.random() * 0.25 }));
+
+  function resize() { canvas.width = innerWidth; canvas.height = innerHeight; }
+  addEventListener('resize', resize);
+  resize();
+
+  // the rarer the animal, the deeper it lives
+  function zoneOf(f) {
+    if (f.rarity === 'legendary') return 4;
+    if (f.rarity === 'rare') return 2 + (f.seed % 2);
+    return f.slot === 2 ? 1 : 0;
+  }
+
+  window.tank.onOcean((list) => {
+    for (const clip of list) {
+      if (fishes.has(clip.id)) continue;
+      const f = makeFish(clip.seed, clip.length);
+      f.cloud = buildCloud(f, clip.text, f.scale * FORM);
+      f.zone = zoneOf(f);
+      f.x = STRIP + Math.random() * (canvas.width - STRIP);
+      f.lane = 0.15 + ((f.seed >> 3) % 100) / 100 * 0.7;
+      f.laneGoal = f.lane; f.nextTurn = 0; f.tilt = 0;
+      f.speed = 0.3 + (1.3 - f.scale) * 0.5;
+      fishes.set(clip.id, f);
+    }
+  });
+
+  function frame(time) {
+    const w = canvas.width, h = canvas.height, zh = h / ZONES.length;
+    const sea = ctx.createLinearGradient(0, 0, 0, h);
+    sea.addColorStop(0, '#2f9fc8'); sea.addColorStop(0.2, '#1b6f9c'); sea.addColorStop(0.4, '#0d3f66');
+    sea.addColorStop(0.6, '#07233f'); sea.addColorStop(0.8, '#03121f'); sea.addColorStop(1, '#010609');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    for (const s of snow) {
+      s.y += s.v / 500;
+      if (s.y > 1) s.y = 0;
+      ctx.beginPath(); ctx.arc(STRIP + s.x * (w - STRIP), s.y * h, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.setLineDash([4, 6]);
+    for (let i = 1; i < ZONES.length; i++) { ctx.beginPath(); ctx.moveTo(STRIP, i * zh); ctx.lineTo(w, i * zh); ctx.stroke(); }
+    ctx.setLineDash([]);
+
+    for (const f of fishes.values()) {
+      f.x += f.speed * boostOf(f, time);
+      if (f.x > w + 120) f.x = STRIP - 120;
+      if (time > f.nextTurn) {                       // pick a new depth inside its zone now and then
+        if (f.nextTurn) f.laneGoal = 0.15 + Math.random() * 0.7;
+        f.nextTurn = time + 3000 + Math.random() * 5000;
+      }
+      const dLane = (f.laneGoal - f.lane) * 0.01;
+      f.lane += dLane;
+      f.tilt = Math.max(-0.3, Math.min(0.3, dLane * zh * 0.15));
+      const y = f.zone * zh + f.lane * zh;
+      drawSwimmer(ctx, f.cloud, f.x, y, 1.4 / FORM, time, f, f.tilt);
+    }
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';                 // the depth strip, like a diving chart
+    ctx.fillRect(0, 0, STRIP, h);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ZONES.forEach((z, i) => {
+      ctx.fillStyle = '#6fe0f0'; ctx.font = 'bold 13px Segoe UI, sans-serif'; ctx.fillText(z.name.toUpperCase(), 12, i * zh + 12);
+      ctx.fillStyle = '#ffffff'; ctx.font = '12px Segoe UI, sans-serif'; ctx.fillText(z.range, 12, i * zh + 30);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(z.light, 12, i * zh + 46);
+    });
+    if (!fishes.size) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.font = '16px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No animals yet. Copy some text and they will swim here.', STRIP + (w - STRIP) / 2, h / 2);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  document.getElementById('close').onclick = () => window.tank.closeOcean();
+  document.getElementById('book').onclick = () => window.tank.openBook();
+</script>
+</body>
+</html>

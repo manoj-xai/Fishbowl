@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="sea"></canvas>
+<script src="rules.js"></script>
+<script src="fish.js"></script>
+<script src="cloud.js"></script>
+<script>
+  const canvas = document.getElementById('sea');
+  const ctx = canvas.getContext('2d');
+  const WATER_TOP = 120;
+  const MAX_FISH = 25;
+  const mouse = { x: -999, y: -999 };
+  const fishes = [];
+  let carrying = false;
+  let solid = false;
+  let droppedAt = -1000;
+  let reading = null;       // the fish that is turned into text right now
+  let clickTimer = null;
+
+  function resize() { canvas.width = innerWidth; canvas.height = innerHeight; }
+  addEventListener('resize', resize);
+  resize();
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const ease = (t) => t * t * (3 - 2 * t);
+  const floorY = () => canvas.height - 14;
+
+  // ---- the ocean ----
+  const rnd = rand32(7);
+  const kelp = Array.from({ length: 7 }, () => ({
+    x: 15 + rnd() * 390, h: 40 + rnd() * 50, phase: rnd() * 6,
+    color: ['#1f9d6a', '#2bb673', '#177a55'][Math.floor(rnd() * 3)]
+  }));
+  const corals = Array.from({ length: 4 }, () => ({
+    x: 30 + rnd() * 330, h: 16 + rnd() * 16, color: ['#ff6b8a', '#ff9e5e', '#c77dff'][Math.floor(rnd() * 3)]
+  }));
+  const rocks = Array.from({ length: 4 }, () => ({ x: 20 + rnd() * 380, w: 12 + rnd() * 16, h: 8 + rnd() * 8 }));
+  const bubbles = Array.from({ length: 8 }, () => ({ x: rnd(), y: WATER_TOP + rnd() * 140, r: 1 + rnd() * 2 }));
+
+  function drawOcean(time) {
+    const w = canvas.width, h = canvas.height, bottom = floorY();
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, WATER_TOP, w, h - WATER_TOP, 24);
+    ctx.clip();
+    const water = ctx.createLinearGradient(0, WATER_TOP, 0, h);
+    water.addColorStop(0, 'rgba(60, 170, 200, 0.22)');
+    water.addColorStop(1, 'rgba(2, 38, 66, 0.7)');
+    ctx.fillStyle = water;
+    ctx.fillRect(0, WATER_TOP, w, h - WATER_TOP);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    for (let i = 0; i < 3; i++) {
+      const x = 70 + i * 140 + Math.sin(time / 2500 + i) * 20;
+      ctx.beginPath(); ctx.moveTo(x, WATER_TOP); ctx.lineTo(x + 40, WATER_TOP); ctx.lineTo(x + 10, h); ctx.lineTo(x - 40, h); ctx.fill();
+    }
+    for (const r of rocks) { ctx.fillStyle = '#41566b'; ctx.beginPath(); ctx.ellipse(r.x, bottom, r.w, r.h, 0, Math.PI, 0); ctx.fill(); }
+    for (const c of corals) {
+      ctx.strokeStyle = c.color; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const dx of [-8, 0, 8]) { ctx.moveTo(c.x, bottom); ctx.lineTo(c.x + dx, bottom - c.h + Math.abs(dx) * 0.5); }
+      ctx.stroke();
+    }
+    for (const k of kelp) {
+      ctx.strokeStyle = k.color; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(k.x, bottom);
+      for (let y = 8; y <= k.h; y += 8) ctx.lineTo(k.x + Math.sin(time / 700 + y * 0.08 + k.phase) * (3 + y * 0.12), bottom - y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#d9b98a';
+    ctx.beginPath(); ctx.moveTo(0, h);
+    for (let x = 0; x <= w; x += 20) ctx.lineTo(x, bottom + Math.sin(x * 0.05) * 3);
+    ctx.lineTo(w, h); ctx.fill();
+    for (const b of bubbles) {
+      b.y -= b.r / 8;
+      if (b.y < WATER_TOP) b.y = bottom;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.beginPath(); ctx.arc(b.x * w, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---- the fish: made of the words you copied ----
+  async function addFish(clip) {
+    const text = await window.tank.getClip(clip.id);
+    if (text === null) return;
+    const f = makeFish(clip.seed, clip.length);
+    f.cloud = buildCloud(f, text, f.scale * FORM);
+    const half = 40 * f.scale;
+    const lowest = floorY() - 4 - half, highest = WATER_TOP + half + 4;
+    Object.assign(f, {
+      id: clip.id, kind: clip.kind,
+      x: clip.spawnX, y: WATER_TOP - 10,                    // enters at the surface
+      speed: Math.max(0.2, 0.9 - f.scale * 0.45) * (f.floor ? 0.5 : 1),
+      minY: highest, maxY: Math.max(highest, lowest), nextTurn: 0, tilt: 0,
+      targetY: f.floor ? floorY() - 12 * f.scale : clamp(highest + Math.random() * 80, highest, Math.max(highest, lowest))
+    });
+    fishes.push(f);
+    if (fishes.length > MAX_FISH + 1) fishes.splice(fishes.findIndex((f) => !f.isBig), 1);
+  }
+  window.tank.onClip(addFish);
+
+  // ---- the Big Fish swims here all the time. Its belly holds your private copies; click it to open them ----
+  let bigFish = null;
+  function rebuildBig(keywords) {
+    const { fish, cloud } = makeBigFish(keywords);
+    const keep = bigFish;
+    bigFish = Object.assign(fish, { cloud, isBig: true, secrets: keywords.length, dir: 1, speed: 0.22, floor: false, nextTurn: 0, tilt: 0,
+      x: keep ? keep.x : 150, y: keep ? keep.y : floorY() - 62, targetY: floorY() - 62, minY: floorY() - 78, maxY: floorY() - 52 });
+    const i = fishes.findIndex((f) => f.isBig);
+    if (i >= 0) fishes[i] = bigFish; else fishes.unshift(bigFish);
+  }
+  window.tank.secrets().then(rebuildBig);
+  window.tank.onSecrets(rebuildBig);
+
+  const bobbedY = (f, time) => f.floor ? f.y : f.y + Math.sin(time / 600 + f.seed % 9) * (f.sp === 'jellyfish' ? 12 : 6);
+  const drawFish = (f, time) =>
+    drawSwimmer(ctx, f.cloud, f.x, bobbedY(f, time), 1 / FORM, time, f, f.tilt || 0);
+
+  function fishUnderMouse() {
+    const time = performance.now();
+    return fishes.findLast((f) =>
+      Math.hypot(mouse.x - f.x, mouse.y - bobbedY(f, time)) < Math.max(16, 55 * f.scale));
+  }
+
+  // ---- side buttons: big ocean and collection book ----
+  const BUTTONS = [
+    { id: 'ocean', y: WATER_TOP + 26 },
+    { id: 'book', y: WATER_TOP + 60 }
+  ];
+  const buttonX = () => canvas.width - 24;
+  function buttonUnderMouse() {
+    return BUTTONS.find((b) => Math.hypot(mouse.x - buttonX(), mouse.y - b.y) < 14);
+  }
+  function drawButtons() {
+    const hot = buttonUnderMouse();
+    for (const b of BUTTONS) {
+      const x = buttonX();
+      ctx.fillStyle = b === hot ? 'rgba(2, 38, 66, 0.95)' : 'rgba(2, 38, 66, 0.7)';
+      ctx.strokeStyle = b === hot ? '#ffffff' : 'rgba(155, 232, 222, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, b.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      if (b.id === 'ocean') {            // two arrows pointing outwards
+        ctx.moveTo(x + 2, b.y - 2); ctx.lineTo(x + 6, b.y - 6); ctx.moveTo(x + 6, b.y - 2); ctx.lineTo(x + 6, b.y - 6); ctx.lineTo(x + 2, b.y - 6);
+        ctx.moveTo(x - 2, b.y + 2); ctx.lineTo(x - 6, b.y + 6); ctx.moveTo(x - 6, b.y + 2); ctx.lineTo(x - 6, b.y + 6); ctx.lineTo(x - 2, b.y + 6);
+      } else {                           // an open book
+        ctx.moveTo(x, b.y - 5); ctx.lineTo(x, b.y + 6);
+        ctx.moveTo(x, b.y - 5); ctx.lineTo(x - 7, b.y - 3); ctx.lineTo(x - 7, b.y + 5); ctx.lineTo(x, b.y + 6);
+        ctx.moveTo(x, b.y - 5); ctx.lineTo(x + 7, b.y - 3); ctx.lineTo(x + 7, b.y + 5); ctx.lineTo(x, b.y + 6);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // ---- turning a fish back into its text ----
+  function wrapText(text, maxWidth, maxLines) {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    const lines = [];
+    let line = '';
+    let cut = false;
+    for (const ch of clean) {
+      if (ctx.measureText(line + ch).width <= maxWidth) { line += ch; continue; }
+      if (lines.length === maxLines - 1) { cut = true; break; }
+      lines.push(line);
+      line = ch;
+    }
+    if (cut) {
+      while (ctx.measureText(line + '…').width > maxWidth) line = line.slice(0, -1);
+      line += '…';
+    }
+    lines.push(line);
+    return lines;
+  }
+
+  const CARD = () => ({ x: 8, y: 6, w: canvas.width - 16, h: 108 });
+
+  function cardHovered() {
+    if (!reading || reading.age < 90 || reading.copied) return false;
+    const c = CARD();
+    return mouse.x > c.x && mouse.x < c.x + c.w && mouse.y > c.y && mouse.y < c.y + c.h;
+  }
+
+  function giveBack() {      // the fish drops back into the ocean
+    const f = reading.fish;
+    reading = null;
+    Object.assign(f, { x: canvas.width / 2, y: 55 });
+    fishes.push(f);
+  }
+
+  async function copyBack() {
+    const r = reading;
+    r.copied = true;
+    r.copiedAge = 0;
+    await window.tank.copyClip(r.id);
+  }
+
+  // fish rises (0-30), grows and fades (30-70) while the text card appears
+  function drawReading(time) {
+    if (!reading) return;
+    const r = reading;
+    const age = r.age++;
+    const cx = canvas.width / 2, cy = 55;
+    const rarity = r.fish.rarity;
+    if (age < 70) {
+      const t = ease(clamp(age / 30, 0, 1)), g = ease(clamp((age - 30) / 40, 0, 1));
+      drawCloud(ctx, r.fish.cloud, lerp(r.x, cx, t), lerp(r.y, cy, t), (1 + g * 1.4) / FORM, 0, 1 - g);
+    }
+    const fade = clamp((age - 45) / 25, 0, 1);
+    if (fade <= 0) return;
+    const c = CARD();
+    const color = RARITY_COLOR[rarity];
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(2, 38, 66, 0.92)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(c.x, c.y, c.w, c.h, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 11px Segoe UI, sans-serif';
+    ctx.fillStyle = color;
+    const title = `${rarity.toUpperCase()} ${NAMES[r.fish.sp].toUpperCase()}`;
+    ctx.fillText(r.copied ? `${title}  ·  Copied ✓` : `${title}  ·  click to copy`, c.x + 14, c.y + 10);
+    ctx.font = '14px Segoe UI, sans-serif';
+    r.lines = r.lines || wrapText(r.text, c.w - 28, 3);
+    ctx.fillStyle = '#ffffff';
+    r.lines.forEach((line, i) => ctx.fillText(line, c.x + 14, c.y + 32 + i * 22));
+    ctx.globalAlpha = 1;
+    if (r.copied && ++r.copiedAge > 40) giveBack();
+    else if (!r.copied && age > 70 + 480) giveBack();   // goes back after about 8 seconds
+  }
+
+  function frame(time) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawOcean(time);
+    const hovered = fishUnderMouse();
+    const hot = buttonUnderMouse();
+    if (!carrying) setSolid(Boolean(hovered) || Boolean(hot) || cardHovered());
+    canvas.style.cursor = carrying ? 'move' : hovered || hot || cardHovered() ? 'pointer' : 'default';
+    for (const f of fishes) {
+      if (f !== hovered && !carrying) f.x += f.speed * boostOf(f, time);   // bursts and glides, always facing right
+      if (f.x > canvas.width + 60) f.x = -60;
+      if (!f.floor && time > f.nextTurn) {         // now and then pick a new depth, so fish swim up and down
+        if (f.nextTurn) f.targetY = f.minY + Math.random() * (f.maxY - f.minY);
+        f.nextTurn = time + 2500 + Math.random() * 4000;
+      }
+      const vy = (f.targetY - f.y) * 0.04;
+      f.y += vy;
+      f.tilt = clamp(vy * 0.12, -0.3, 0.3);        // nose up when rising, down when diving
+      drawFish(f, time);
+    }
+    if (hovered && hovered.isBig) {
+      const n = hovered.secrets, label = `Big Fish · ${n ? n + ' secret' + (n > 1 ? 's' : '') : 'empty belly'} · click to open`;
+      ctx.font = 'bold 12px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3; ctx.strokeStyle = '#150e38'; ctx.fillStyle = '#e6deff';
+      ctx.strokeText(label, hovered.x, hovered.y - 62); ctx.fillText(label, hovered.x, hovered.y - 62);
+    }
+    if (fishes.every((f) => f.isBig) && !reading) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.font = '13px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('copy some text and watch it swim here', canvas.width / 2, WATER_TOP + 24);
+    }
+    drawReading(time);
+    drawButtons();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- mouse: only fish, buttons and the card catch clicks, the rest clicks through ----
+  window.tank.onCursor((point) => {
+    mouse.x = point.x;
+    mouse.y = point.y;
+  });
+  window.tank.onGrab(() => { carrying = true; solid = true; });
+
+  function setSolid(value) {
+    if (value === solid) return;
+    solid = value;
+    window.tank.setSolid(value);
+  }
+  function drop() {
+    carrying = false;
+    droppedAt = performance.now();
+    window.tank.dragEnd();
+  }
+
+  addEventListener('dblclick', () => {
+    clearTimeout(clickTimer);   // a double-click moves the tank, it does not open a fish
+    if (carrying || reading || performance.now() - droppedAt < 500 || !fishUnderMouse()) return;
+    carrying = true;
+    window.tank.dragStart();
+  });
+
+  addEventListener('click', (e) => {
+    if (carrying || performance.now() - droppedAt < 500) return;
+    const button = buttonUnderMouse();
+    if (button) {
+      if (button.id === 'ocean') window.tank.openOcean();
+      else window.tank.openBook();
+      return;
+    }
+    if (reading) {
+      if (cardHovered()) copyBack();
+      return;
+    }
+    if (e.detail > 1) return;   // second click of a double-click
+    const target = fishUnderMouse();
+    if (!target) return;
+    clickTimer = setTimeout(() => openFish(target), 280);
+  });
+
+  async function openFish(target) {
+    if (reading || !fishes.includes(target)) return;
+    if (target.isBig) { window.tank.openBelly(); return; }
+    const text = await window.tank.getClip(target.id);
+    if (text === null) return;
+    fishes.splice(fishes.indexOf(target), 1);
+    reading = {
+      id: target.id, fish: target, text, age: 0,
+      x: target.x, y: bobbedY(target, performance.now()),
+      copied: false, copiedAge: 0, lines: null
+    };
+  }
+
+  addEventListener('pointerdown', () => {
+    if (carrying) drop();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && carrying) drop();
+  });
+</script>
+</body>
+</html>
