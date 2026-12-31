@@ -20,20 +20,40 @@
   #empty { text-align: center; opacity: .7; padding: 60px 30px; line-height: 1.5; }
   #status { min-height: 34px; padding: 8px 18px; font-size: 13px; color: #d6c8ff; border-top: 1px solid rgba(155,123,255,.3); }
 </style>
+<style>
+  /* compact search box */
+  #bar { padding: 6px 10px 2px !important; }
+  #bar h1 { font-size: 13px !important; }
+  #note, .row .dots, .row .date { display: none; }
+  #q { margin: 4px 10px !important; padding: 5px 10px !important; flex: none; }
+  #list { padding: 2px 10px !important; }
+  .row { padding: 3px 8px; margin-bottom: 4px; }
+  .row .name { font-size: 13px; }
+  .row button { padding: 2px 9px; font-size: 12px; }
+  #status { min-height: 0; padding: 4px 10px; font-size: 11px; }
+  #empty { padding: 10px; }
+</style>
 </head>
 <body>
-<div id="bar"><h1>🐋 The Big Fish's belly</h1><button id="x" title="Close">✕</button></div>
+<div id="bar"><h1>🔎 Your private fish</h1><button id="x" title="Close">✕</button></div>
+<input id="q" placeholder="Search a fish by name" autofocus style="margin:0 18px 8px;padding:8px 12px;border-radius:10px;border:1.5px solid #9b7bff;background:#0f0a2a;color:#fff;font:14px 'Segoe UI'">
 <div id="note"></div>
 <div id="list"></div>
 <div id="status">Click Copy to paste a secret. The clipboard clears itself after 20 seconds.</div>
 <script>
   const $ = (id) => document.getElementById(id);
+  function filter() {   // filters this list and circles the matching fish in the tank
+    const q = $('q').value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('.row')) row.style.display = row.querySelector('.name').textContent.toLowerCase().includes(q) ? '' : 'none';
+    window.tank.spot(q);
+  }
+  $('q').oninput = filter;
   async function load() {
     const { items, persistent } = await window.tank.bellyList();
     $('note').textContent = persistent ? 'Locked with Windows encryption. Secrets are never shown on screen.' : 'Encryption is not available here, so secrets are kept only until you quit the app.';
     const list = $('list');
     list.innerHTML = '';
-    if (!items.length) { list.innerHTML = '<div id="empty">The belly is empty.<br>Press <b>Ctrl+Alt+B</b>, then copy something private, and the Big Fish will swallow it.</div>'; return; }
+    if (!items.length) { list.innerHTML = '<div id="empty">No private fish yet.<br>Click a fish, then press the lock button.</div>'; return; }
     for (const item of items) {
       const row = document.createElement('div');
       row.className = 'row';
@@ -51,8 +71,10 @@
       row.append(name, dots, date, copy, forget);
       list.appendChild(row);
     }
+    filter();
   }
   $('x').onclick = () => window.tank.closeBelly();
+  addEventListener('beforeunload', () => window.tank.spot(''));
   addEventListener('keydown', (e) => { if (e.key === 'Escape') window.tank.closeBelly(); });
   load();
 </script>

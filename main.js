@@ -26,6 +26,7 @@ let armTimer = null;
 let pendingSecret = null;  // swallowed, waiting for you to name it
 let keywordWin = null;
 let bellyWin = null;
+let fromVault = null;      // a secret we put on the clipboard: it must not become a fish
 
 const collectionFile = () => path.join(app.getPath('userData'), 'collection.json');
 const positionFile = () => path.join(app.getPath('userData'), 'position2.json');
@@ -116,6 +117,7 @@ ipcMain.handle('get-clip', (event, id) => clips.get(id)?.text ?? null);
 ipcMain.handle('copy-clip', async (event, id) => {
   const clip = clips.get(id);
   if (!clip) return false;
+  fromVault = clip.text;   // copying a fish must not create a second one
   await clipboard.writeText(clip.text);
   return true;
 });
@@ -151,8 +153,18 @@ function overlayGeometry() {
   return { cursor, from: { x: cursor.x - b.x, y: cursor.y - b.y }, tankRect: { x: t.x - b.x, y: t.y - b.y, w: t.width, h: t.height }, tankVisible: tank.isVisible() };
 }
 const keywords = () => vault.list().map((i) => i.keyword);
+ipcMain.handle('hide-clip', (event, id) => {
+  const clip = clips.get(id);
+  if (!clip || pendingSecret !== null || keywordWin) return false;
+  pendingSecret = clip.text;
+  clips.delete(id);
+  promptKeyword();
+  return true;
+});
+ipcMain.on('spot', (event, text) => { if (tank && !tank.isDestroyed()) tank.webContents.send('spot', String(text || '')); if (ocean && !ocean.isDestroyed()) ocean.webContents.send('spot', String(text || '')); });
 function broadcastSecrets() {
-  if (tank && !tank.isDestroyed()) tank.webContents.send('secrets', keywords());
+  if (tank && !tank.isDestroyed()) tank.webContents.send('secrets', vault.list());
+  if (ocean && !ocean.isDestroyed()) ocean.webContents.send('secrets', vault.list());
   if (bellyWin && !bellyWin.isDestroyed()) bellyWin.webContents.reload();
 }
 function setArmed(on) {
@@ -201,11 +213,12 @@ ipcMain.on('keyword-submit', (event, name) => {
   keepSecret(String(name || ''));
   if (keywordWin && !keywordWin.isDestroyed()) keywordWin.close();
 });
-ipcMain.handle('secrets-keywords', async () => { await vault.ready; return keywords(); });
+ipcMain.handle('secrets-keywords', async () => { await vault.ready; return vault.list(); });
 ipcMain.handle('belly-list', async () => { await vault.ready; return { items: vault.list(), persistent: vault.persistent }; });
 ipcMain.handle('belly-copy', async (event, id) => {
   const text = vault.get(id);
   if (text === null) return false;
+  fromVault = text;
   await clipboard.writeText(text);
   setTimeout(async () => { if ((await clipboard.readText()) === text) clipboard.clear(); }, 20000);
   return true;
@@ -214,8 +227,15 @@ ipcMain.handle('belly-forget', (event, id) => { vault.remove(id); broadcastSecre
 function openBelly() {
   if (bellyWin && !bellyWin.isDestroyed()) { bellyWin.show(); bellyWin.focus(); return; }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  // a short search box that sits just above the pond
+  let x = Math.round(area.x + area.width / 2 - 180), y = area.y + 40;
+  if (tank && !tank.isDestroyed() && tank.isVisible()) {
+    const pond = tank.getBounds();
+    x = Math.round(pond.x + pond.width / 2 - 180);
+    y = Math.max(area.y, pond.y + 100 - 220);
+  }
   bellyWin = new BrowserWindow({
-    width: 470, height: 540, x: Math.round(area.x + area.width / 2 - 235), y: Math.round(area.y + area.height / 2 - 270),
+    width: 360, height: 220, x, y,
     frame: false, alwaysOnTop: true, skipTaskbar: false, backgroundColor: '#150e38',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
@@ -324,7 +344,7 @@ async function watchClipboard() {
       if (text !== last) {
         last = text;
         if (armed && text.trim()) swallow(text);          // private mode: never becomes an animal
-        else if (text.trim() && ![...clips.values()].some((c) => c.text === text)) {
+        else if (text.trim() && text !== fromVault && ![...clips.values()].some((c) => c.text === text)) {
           const id = nextId++;
           const clip = { id, length: text.length, kind: kindOf(text), seed: hash(text) };
           clips.set(id, { text, length: clip.length, kind: clip.kind, seed: clip.seed });

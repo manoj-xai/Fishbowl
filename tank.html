@@ -105,22 +105,91 @@
       targetY: f.floor ? floorY() - 12 * f.scale : clamp(highest + Math.random() * 80, highest, Math.max(highest, lowest))
     });
     fishes.push(f);
-    if (fishes.length > MAX_FISH + 1) fishes.splice(fishes.findIndex((f) => !f.isBig), 1);
+    if (fishes.length > MAX_FISH) fishes.shift();
   }
   window.tank.onClip(addFish);
 
-  // ---- the Big Fish swims here all the time. Its belly holds your private copies; click it to open them ----
-  let bigFish = null;
-  function rebuildBig(keywords) {
-    const { fish, cloud } = makeBigFish(keywords);
-    const keep = bigFish;
-    bigFish = Object.assign(fish, { cloud, isBig: true, secrets: keywords.length, dir: 1, speed: 0.22, floor: false, nextTurn: 0, tilt: 0,
-      x: keep ? keep.x : 150, y: keep ? keep.y : floorY() - 62, targetY: floorY() - 62, minY: floorY() - 78, maxY: floorY() - 52 });
-    const i = fishes.findIndex((f) => f.isBig);
-    if (i >= 0) fishes[i] = bigFish; else fishes.unshift(bigFish);
+  // ---- private fish: one for each secret, made from the letters of its name ----
+  let privates = [];
+  let hiding = null;          // the private fish that is swallowing or waiting for a name
+  let spot = '';              // text typed in the search bar
+  const lane = (n) => WATER_TOP + 34 + (n % 3) * 40;
+  let deep = false;           // true while we look into the deep ocean
+
+  function hideFish() {       // lock button: a new fish comes for the fish you opened
+    if (!reading || hiding) return;
+    deep = false;
+    const f = reading.fish;
+    reading = null;
+    Object.assign(f, { x: canvas.width / 2, y: lane(1), targetY: lane(1), held: true });
+    fishes.push(f);
+    hiding = new PrivateFish(f, async (small) => {
+      fishes.splice(fishes.indexOf(small), 1);
+      if (!(await window.tank.hideClip(small.id))) {      // could not hide it: give it back
+        fishes.push(Object.assign(small, { held: false }));
+        privates = privates.filter((p) => p !== hiding);
+        hiding = null;
+      }
+    });
+    privates.push(hiding);
   }
-  window.tank.secrets().then(rebuildBig);
-  window.tank.onSecrets(rebuildBig);
+
+  function showSecrets(items) {
+    privates = privates.filter((p) => p === hiding || items.some((i) => i.id === p.secretId));
+    for (const item of items) {
+      if (privates.some((p) => p.secretId === item.id)) continue;
+      let p = hiding && hiding.state === 'waiting' ? hiding : null;
+      if (p) hiding = null;
+      else {
+        p = new PrivateFish({ x: 0, y: lane(privates.length) }, () => {});
+        p.x = 80 + Math.random() * (canvas.width - 180);
+        privates.push(p);
+      }
+      p.secretId = item.id;
+      p.name(item.keyword);
+      if (p.state === 'diving' && p.frames === 0) p.state = 'swimming';   // saved earlier: already down there
+    }
+  }
+  window.tank.secrets().then(showSecrets);
+  window.tank.onSecrets(showSecrets);
+  window.tank.onSpot((text) => { spot = text.trim().toLowerCase(); if (spot) deep = true; });
+
+  const privateUnderMouse = () => privates.findLast((p) => deep && p.state === 'swimming' && p.secretId && p.hit(mouse.x, mouse.y));
+
+  async function copySecret(p) {
+    if (await window.tank.bellyCopy(p.secretId)) p.copiedUntil = performance.now() + 2000;
+  }
+
+  function drawDeep(time) {   // dark water, a faint light from above and drifting marine snow
+    const w = canvas.width, h = canvas.height;
+    const water = ctx.createLinearGradient(0, WATER_TOP, 0, h);
+    water.addColorStop(0, '#062447'); water.addColorStop(1, '#01030a');
+    ctx.fillStyle = water;
+    ctx.beginPath(); ctx.roundRect(0, WATER_TOP - 20, w, h - WATER_TOP + 20, 34); ctx.fill();
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = `rgba(200, 230, 255, ${0.15 + (i % 5) * 0.08})`;
+      ctx.fillRect((i * 97 + Math.sin(time / 1900 + i) * 9) % w, WATER_TOP - 14 + ((time / (60 + i % 7 * 14) + i * 53) % (h - WATER_TOP + 8)), 1 + i % 3 * 0.6, 1 + i % 3 * 0.6);
+    }
+  }
+
+  function drawPrivates(time) {
+    for (const p of privates) {
+      p.update(canvas.width, canvas.height);
+      if (!deep && p.state === 'swimming') continue;   // hidden down in the deep
+      const match = spot && p.title.toLowerCase().includes(spot);
+      ctx.globalAlpha = spot && !match ? 0.2 : 1;
+      p.draw(ctx);
+      ctx.globalAlpha = 1;
+      if (match) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+        ctx.beginPath(); ctx.ellipse(p.x - p.dir * 25, p.y, 92, 30, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (p.copiedUntil > time) {
+        ctx.font = 'bold 12px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff';
+        ctx.fillText('Copied ✓', p.x, p.y - 36);
+      }
+    }
+  }
 
   const bobbedY = (f, time) => f.floor ? f.y : f.y + Math.sin(time / 600 + f.seed % 9) * (f.sp === 'jellyfish' ? 12 : 6);
   const drawFish = (f, time) =>
@@ -135,24 +204,34 @@
   // ---- side buttons: big ocean and collection book ----
   const BUTTONS = [
     { id: 'ocean', y: WATER_TOP + 26 },
-    { id: 'book', y: WATER_TOP + 60 }
+    { id: 'eel', y: WATER_TOP + 26, left: true },
+    { id: 'book', y: WATER_TOP + 60 },
+    { id: 'search', y: WATER_TOP + 94 },
+    { id: 'lock', y: WATER_TOP + 128 }
   ];
-  const buttonX = () => canvas.width - 24;
+  const buttonX = (b) => (b.left ? 24 : canvas.width - 24);
   function buttonUnderMouse() {
-    return BUTTONS.find((b) => Math.hypot(mouse.x - buttonX(), mouse.y - b.y) < 14);
+    return BUTTONS.find((b) => Math.hypot(mouse.x - buttonX(b), mouse.y - b.y) < 14);
   }
   function drawButtons() {
     const hot = buttonUnderMouse();
     for (const b of BUTTONS) {
-      const x = buttonX();
+      const x = buttonX(b);
       ctx.fillStyle = b === hot ? 'rgba(2, 38, 66, 0.95)' : 'rgba(2, 38, 66, 0.7)';
       ctx.strokeStyle = b === hot ? '#ffffff' : 'rgba(155, 232, 222, 0.8)';
       ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(x, b.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.beginPath();
-      if (b.id === 'ocean') {            // two arrows pointing outwards
+      if (b.id === 'eel') {              // a little eel: wavy body and open mouth
+        ctx.moveTo(x - 8, b.y + 3); ctx.quadraticCurveTo(x - 4, b.y - 6, x, b.y);
+        ctx.lineTo(x + 8, b.y - 5); ctx.moveTo(x, b.y); ctx.lineTo(x + 8, b.y + 5);
+      } else if (b.id === 'ocean') {            // two arrows pointing outwards
         ctx.moveTo(x + 2, b.y - 2); ctx.lineTo(x + 6, b.y - 6); ctx.moveTo(x + 6, b.y - 2); ctx.lineTo(x + 6, b.y - 6); ctx.lineTo(x + 2, b.y - 6);
         ctx.moveTo(x - 2, b.y + 2); ctx.lineTo(x - 6, b.y + 6); ctx.moveTo(x - 6, b.y + 2); ctx.lineTo(x - 6, b.y + 6); ctx.lineTo(x - 2, b.y + 6);
+      } else if (b.id === 'search') {    // magnifying glass
+        ctx.arc(x - 1, b.y - 1, 5, 0, Math.PI * 2); ctx.moveTo(x + 3, b.y + 3); ctx.lineTo(x + 7, b.y + 7);
+      } else if (b.id === 'lock') {      // padlock
+        ctx.rect(x - 6, b.y - 1, 12, 8); ctx.moveTo(x - 4, b.y - 1); ctx.arc(x, b.y - 3, 4, Math.PI, 0); ctx.lineTo(x + 4, b.y - 1);
       } else {                           // an open book
         ctx.moveTo(x, b.y - 5); ctx.lineTo(x, b.y + 6);
         ctx.moveTo(x, b.y - 5); ctx.lineTo(x - 7, b.y - 3); ctx.lineTo(x - 7, b.y + 5); ctx.lineTo(x, b.y + 6);
@@ -245,12 +324,13 @@
   function frame(time) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawOcean(time);
-    const hovered = fishUnderMouse();
+    const hovered = deep ? null : fishUnderMouse();
+    const secretHot = privateUnderMouse();
     const hot = buttonUnderMouse();
-    if (!carrying) setSolid(Boolean(hovered) || Boolean(hot) || cardHovered());
-    canvas.style.cursor = carrying ? 'move' : hovered || hot || cardHovered() ? 'pointer' : 'default';
+    if (!carrying) setSolid(Boolean(hovered) || Boolean(secretHot) || Boolean(hot) || cardHovered());
+    canvas.style.cursor = carrying ? 'move' : hovered || secretHot || hot || cardHovered() ? 'pointer' : 'default';
     for (const f of fishes) {
-      if (f !== hovered && !carrying) f.x += f.speed * boostOf(f, time);   // bursts and glides, always facing right
+      if (f !== hovered && !carrying && !f.held) f.x += f.speed * boostOf(f, time);   // bursts and glides, always facing right
       if (f.x > canvas.width + 60) f.x = -60;
       if (!f.floor && time > f.nextTurn) {         // now and then pick a new depth, so fish swim up and down
         if (f.nextTurn) f.targetY = f.minY + Math.random() * (f.maxY - f.minY);
@@ -261,13 +341,9 @@
       f.tilt = clamp(vy * 0.12, -0.3, 0.3);        // nose up when rising, down when diving
       drawFish(f, time);
     }
-    if (hovered && hovered.isBig) {
-      const n = hovered.secrets, label = `Big Fish · ${n ? n + ' secret' + (n > 1 ? 's' : '') : 'empty belly'} · click to open`;
-      ctx.font = 'bold 12px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 3; ctx.strokeStyle = '#150e38'; ctx.fillStyle = '#e6deff';
-      ctx.strokeText(label, hovered.x, hovered.y - 62); ctx.fillText(label, hovered.x, hovered.y - 62);
-    }
-    if (fishes.every((f) => f.isBig) && !reading) {
+    if (deep) drawDeep(time);
+    drawPrivates(time);
+    if (!fishes.length && !privates.length && !reading) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.font = '13px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
@@ -309,7 +385,10 @@
     if (carrying || performance.now() - droppedAt < 500) return;
     const button = buttonUnderMouse();
     if (button) {
-      if (button.id === 'ocean') window.tank.openOcean();
+      if (button.id === 'eel') deep = !deep;
+      else if (button.id === 'lock') hideFish();          // click a fish first, then this
+      else if (button.id === 'search') window.tank.openBelly();
+      else if (button.id === 'ocean') window.tank.openOcean();
       else window.tank.openBook();
       return;
     }
@@ -318,14 +397,15 @@
       return;
     }
     if (e.detail > 1) return;   // second click of a double-click
-    const target = fishUnderMouse();
-    if (!target) return;
+    const secret = privateUnderMouse();
+    if (secret) { copySecret(secret); return; }
+    const target = deep ? null : fishUnderMouse();
+    if (!target || target.held) return;
     clickTimer = setTimeout(() => openFish(target), 280);
   });
 
   async function openFish(target) {
     if (reading || !fishes.includes(target)) return;
-    if (target.isBig) { window.tank.openBelly(); return; }
     const text = await window.tank.getClip(target.id);
     if (text === null) return;
     fishes.splice(fishes.indexOf(target), 1);

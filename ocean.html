@@ -10,6 +10,7 @@
   #bar h1 { flex: 1; margin: 0; font-size: 15px; text-shadow: 0 1px 4px #000; }
   #bar button { -webkit-app-region: no-drag; border: 1px solid rgba(255,255,255,.6); background: rgba(2,38,66,.75);
                 color: #fff; border-radius: 16px; padding: 6px 14px; font: inherit; cursor: pointer; }
+  #bar button:disabled { opacity: .45; cursor: default; }
   #bar button:hover { background: rgba(2,38,66,1); border-color: #fff; }
 </style>
 </head>
@@ -17,12 +18,16 @@
 <canvas id="deep"></canvas>
 <div id="bar">
   <h1>Fishbowl Ocean</h1>
+  <button id="search">Search</button>
+  <button id="lock" disabled>Lock</button>
+  <button id="eels" title="Pelican eels" aria-label="Pelican eels" aria-pressed="false"><svg width="30" height="16" viewBox="0 0 30 16" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" style="display:block"><path d="M2 10q4-7 8-2t9-1"/><path d="M19 7q4-6 9-3l-7 4 7 5q-6 2-9-6"/></svg></button>
   <button id="book">Collection book</button>
   <button id="close">Close</button>
 </div>
 <script src="rules.js"></script>
 <script src="fish.js"></script>
 <script src="cloud.js"></script>
+<script src="private_fish.js"></script>
 <script>
   const canvas = document.getElementById('deep');
   const ctx = canvas.getContext('2d');
@@ -48,6 +53,67 @@
     if (f.rarity === 'rare') return 2 + (f.seed % 2);
     return f.slot === 2 ? 1 : 0;
   }
+
+  // ---- pelican eels: your secrets, living in the midnight zone ----
+  let eels = [], showEels = false, note = null, spot = '';
+  let picked = null, hiding = null;       // the chosen fish, and the eel that is swallowing it
+  const lockButton = document.getElementById('lock');
+  function showSecrets(items) {
+    eels = eels.filter((p) => p === hiding || items.some((i) => i.id === p.secretId));
+    items.forEach((item, n) => {
+      if (eels.some((p) => p.secretId === item.id)) return;
+      if (hiding && hiding.state === 'waiting') {      // the eel that swallowed gets the name
+        hiding.secretId = item.id; hiding.lane = 0.2 + (n % 4) * 0.2;
+        hiding.cruise = true; hiding.name(item.keyword); hiding = null;
+        return;
+      }
+      const p = new PrivateFish({ x: STRIP + 140 + Math.random() * Math.max(1, canvas.width - STRIP - 260), y: 0 }, () => {});
+      p.secretId = item.id; p.lane = 0.2 + (n % 4) * 0.2; p.size = 0.8;
+      p.name(item.keyword); p.state = 'swimming'; p.cruise = true; p.rise = canvas.height;
+      p.x = STRIP - 60 - n * 210;
+      eels.push(p);
+    });
+  }
+  window.tank.secrets().then(showSecrets);
+  window.tank.onSecrets(showSecrets);
+  window.tank.onSpot((text) => { spot = text.trim().toLowerCase(); if (spot && !showEels) setEels(true); });
+
+  function setEels(on) {          // they rise from the deep on the left, or sink back
+    showEels = on;
+    document.getElementById('eels').setAttribute('aria-pressed', on);
+    if (on) eels.filter((p) => p.state === 'swimming' && p !== hiding).forEach((p, n) => { p.x = STRIP - 60 - n * 210; p.rise = canvas.height; });
+  }
+
+  function lockFish() {
+    const f = picked && fishes.get(picked);
+    if (!f || hiding) return;
+    const id = picked;
+    picked = null; lockButton.disabled = true; f.held = true;
+    hiding = new PrivateFish({ x: f.x, y: fishY(f) }, async () => {
+      fishes.delete(id);
+      if (!(await window.tank.hideClip(id))) {          // could not hide it: give it back
+        f.held = false; fishes.set(id, f);
+        eels = eels.filter((p) => p !== hiding); hiding = null;
+      }
+    });
+    hiding.size = 0.8; hiding.lane = 0.5;
+    eels.push(hiding);
+  }
+
+  const fishY = (f) => Math.max(66, (f.zone + f.lane) * canvas.height / ZONES.length);   // stay below the top bar
+  const under = (mx, my) => ({
+    eel: showEels && eels.find((p) => p.state === 'swimming' && p.hit(mx, my)),
+    fish: [...fishes].find(([, f]) => Math.abs(mx - f.x) < 70 && Math.abs(my - fishY(f)) < 35)
+  });
+  canvas.onmousemove = (e) => { const u = under(e.offsetX, e.offsetY); canvas.style.cursor = u.eel || u.fish ? 'pointer' : 'default'; };
+  canvas.onclick = async (e) => {
+    const x = e.offsetX, y = e.offsetY, u = under(x, y);
+    if (!u.eel && !u.fish) return;
+    if (!u.eel) { picked = u.fish[0]; lockButton.disabled = false; }
+    if (u.eel) await window.tank.bellyCopy(u.eel.secretId);
+    else await window.tank.copyClip(u.fish[0]);
+    note = { x, y, until: performance.now() + 1800 };
+  };
 
   window.tank.onOcean((list) => {
     for (const clip of list) {
@@ -82,7 +148,7 @@
     ctx.setLineDash([]);
 
     for (const f of fishes.values()) {
-      f.x += f.speed * boostOf(f, time);
+      if (!f.held) f.x += f.speed * boostOf(f, time);
       if (f.x > w + 120) f.x = STRIP - 120;
       if (time > f.nextTurn) {                       // pick a new depth inside its zone now and then
         if (f.nextTurn) f.laneGoal = 0.15 + Math.random() * 0.7;
@@ -91,8 +157,37 @@
       const dLane = (f.laneGoal - f.lane) * 0.01;
       f.lane += dLane;
       f.tilt = Math.max(-0.3, Math.min(0.3, dLane * zh * 0.15));
-      const y = f.zone * zh + f.lane * zh;
+      const y = fishY(f);
+      // the prey is sucked into the open mouth
+      const k = f.held && hiding && hiding.state === 'biting' ? Math.max(0.05, Math.min(1, 1 - (hiding.frames - 34) / 22)) : f.held && hiding && hiding.state === 'waiting' ? 0.05 : 1;
+      ctx.save(); ctx.translate(f.x, y); ctx.scale(k, k); ctx.translate(-f.x, -y);
       drawSwimmer(ctx, f.cloud, f.x, y, 1.4 / FORM, time, f, f.tilt);
+      ctx.restore();
+    }
+
+    for (const p of eels) {
+      p.home = p.depth = (2 + p.lane) * zh;      // bathypelagic zone, where it belongs
+      const cruising = p.state === 'swimming';
+      if (cruising) {
+        p.rise = showEels ? p.rise * 0.985 : Math.min(h, p.rise * 1.04 + 1);
+        p.y = p.home + p.rise;
+      }
+      p.update(w, h);
+      if (cruising) { p.y = p.home + p.rise; p.angle = showEels ? -Math.min(0.55, p.rise / 350) : 0.6; }
+      if (!cruising || p.y < h + 40) {
+        ctx.globalAlpha = spot && !p.title.toLowerCase().includes(spot) ? 0.2 : 1;
+        p.draw(ctx);
+        ctx.globalAlpha = 1;
+      }
+    }
+    const chosen = picked && fishes.get(picked);
+    if (chosen) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.ellipse(chosen.x, fishY(chosen), 72, 40, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (note && time < note.until) {
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 14px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('Copied ✓', note.x, note.y - 24);
     }
 
     ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';                 // the depth strip, like a diving chart
@@ -104,7 +199,7 @@
       ctx.fillStyle = '#ffffff'; ctx.font = '12px Segoe UI, sans-serif'; ctx.fillText(z.range, 12, i * zh + 30);
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(z.light, 12, i * zh + 46);
     });
-    if (!fishes.size) {
+    if (!fishes.size && !eels.length) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
       ctx.font = '16px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
@@ -114,6 +209,9 @@
   }
   requestAnimationFrame(frame);
 
+  document.getElementById('eels').onclick = () => setEels(!showEels);
+  lockButton.onclick = lockFish;
+  document.getElementById('search').onclick = () => window.tank.openBelly();
   document.getElementById('close').onclick = () => window.tank.closeOcean();
   document.getElementById('book').onclick = () => window.tank.openBook();
 </script>
