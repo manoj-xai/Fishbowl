@@ -1,11 +1,22 @@
 {
   "name": "fishbowl",
   "version": "0.1.0",
+  "description": "A desktop fish tank for your clipboard",
+  "author": "Manojkumar R",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "com.manojxai.fishbowl",
+    "productName": "Fishbowl",
+    "win": {
+      "target": "nsis"
+    }
   },
   "devDependencies": {
-    "electron": "^45.8.1"
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
   }
 }
